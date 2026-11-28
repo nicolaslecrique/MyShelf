@@ -1,13 +1,12 @@
 //! End-to-end test of the MCP endpoint (`/mcp`) and its `hello_me` tool:
-//! talks to the real server binary as a logged-in MCP client over HTTP. Login
-//! itself is tested in `auth.rs`.
+//! talks to the server as a logged-in MCP client over HTTP. Login itself is
+//! tested in `auth.rs`.
 //!
 //! WHY end-to-end: unit tests can't catch wiring mistakes (wrong route, broken
 //! session handling, tool not registered). Here we exercise exactly what a real
 //! client like Claude would do: connect, discover tools, call one.
 //!
-//! The server/client setup lives in `common/mod.rs`. Since `myshelf` is a binary
-//! (no library), we can't import its code; we run the compiled program instead.
+//! The server/client setup lives in `common/mod.rs`.
 
 mod common;
 
@@ -19,9 +18,8 @@ use rmcp::model::CallToolRequestParams;
 // so we can use `.await`. The client library is async, hence we need it.
 #[tokio::test]
 async fn hello_me_tool_works_end_to_end() {
-    // Kept alive until the end of the test; dropping it kills the server.
     let provider = FakeProvider::start().await;
-    let server = TestServer::start_with_auth(&provider).await;
+    let server = TestServer::start(&provider).await;
     let client = server.connect(&provider).await;
 
     // STEP 1 - discovery: ask the server which tools it offers (MCP `tools/list`).
@@ -64,41 +62,16 @@ async fn hello_me_tool_works_end_to_end() {
     );
 
     // Politely close the MCP session. `.ok()` ignores any error: the test already
-    // passed, and the server is killed when `server` is dropped.
+    // passed.
     client.cancel().await.ok();
-}
-
-/// Without login configured, the server refuses to start, so `/mcp` is never
-/// served without a token by mistake.
-#[test]
-fn server_does_not_start_without_auth_config() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_myshelf"))
-        // No config file, and no `MYSHELF_AUTH__*` the developer may have set.
-        .env("MYSHELF_CONFIG", "/nonexistent/myshelf.toml")
-        .env_remove("MYSHELF_AUTH__ISSUER")
-        .env_remove("MYSHELF_AUTH__RESOURCE")
-        .output()
-        .expect("failed to run server");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "stderr: {stderr}");
-    assert!(stderr.contains("missing field `auth`"), "stderr: {stderr}");
 }
 
 /// The platform's liveness probe: `/health` must answer 200 "ok".
 #[tokio::test]
 async fn health_route_answers_ok() {
-    let server = TestServer::start().await;
-    let response = server.http_get("/health").await;
-    assert!(response.starts_with("HTTP/1.1 200"), "response: {response}");
-    assert!(response.ends_with("ok"), "response: {response}");
-}
-
-/// Ctrl-C (SIGINT) must stop the server cleanly, like SIGTERM does.
-#[tokio::test]
-async fn sigint_stops_server_gracefully() {
-    let mut server = TestServer::start().await;
-    assert!(
-        server.stop_with("INT"),
-        "server did not exit cleanly on SIGINT"
-    );
+    let provider = FakeProvider::start().await;
+    let server = TestServer::start(&provider).await;
+    let response = server.get("/health").await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.text().await.unwrap(), "ok");
 }

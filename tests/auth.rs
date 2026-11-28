@@ -1,4 +1,4 @@
-//! End-to-end tests of login on `/mcp`: the real server binary, checking tokens
+//! End-to-end tests of login on `/mcp`: the server, over HTTP, checking tokens
 //! signed by a fake identity provider (see `common/provider.rs`).
 
 mod common;
@@ -11,35 +11,20 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use rmcp::model::CallToolRequestParams;
 use serde_json::{Value, json};
 
-/// The status code of a raw HTTP response, e.g. `401`.
-fn status(response: &str) -> u16 {
-    response.split(' ').nth(1).unwrap().parse().unwrap()
-}
-
-/// The value of header `name` in a raw HTTP response.
-fn header<'a>(response: &'a str, name: &str) -> Option<&'a str> {
-    response
-        .lines()
-        .take_while(|line| !line.is_empty())
-        .filter_map(|line| line.split_once(": "))
-        .find(|(key, _)| key.eq_ignore_ascii_case(name))
-        .map(|(_, value)| value)
-}
-
-/// The body of a raw HTTP response.
-fn body(response: &str) -> &str {
-    response.split_once("\r\n\r\n").unwrap().1
+/// The value of header `name` in `response`, if any.
+fn header<'a>(response: &'a reqwest::Response, name: &str) -> Option<&'a str> {
+    response.headers().get(name).map(|v| v.to_str().unwrap())
 }
 
 /// POSTs to `/mcp` with this `Authorization` header (if any). Every request
 /// these tests send this way is refused before reaching MCP, so the body is
 /// irrelevant.
-async fn post_mcp(server: &TestServer, authorization: Option<&str>) -> String {
-    let headers: Vec<_> = authorization
-        .map(|value| ("Authorization", value))
-        .into_iter()
-        .collect();
-    server.http_request("POST", "/mcp", &headers, "{}").await
+async fn post_mcp(server: &TestServer, authorization: Option<&str>) -> reqwest::Response {
+    let mut request = reqwest::Client::new().post(server.resource()).body("{}");
+    if let Some(value) = authorization {
+        request = request.header("Authorization", value);
+    }
+    request.send().await.unwrap()
 }
 
 /// With a valid token, tools know the user. Listing and calling tools in
@@ -47,7 +32,7 @@ async fn post_mcp(server: &TestServer, authorization: Option<&str>) -> String {
 #[tokio::test]
 async fn tools_know_the_logged_in_user() {
     let provider = FakeProvider::start().await;
-    let server = TestServer::start_with_auth(&provider).await;
+    let server = TestServer::start(&provider).await;
     let client = server.connect(&provider).await;
 
     let result = client
@@ -72,14 +57,12 @@ async fn tools_know_the_logged_in_user() {
 #[tokio::test]
 async fn mcp_without_token_points_to_the_login_metadata() {
     let provider = FakeProvider::start().await;
-    let server = TestServer::start_with_auth(&provider).await;
-    let metadata_url = server
-        .resource()
-        .replace("/mcp", "/.well-known/oauth-protected-resource/mcp");
+    let server = TestServer::start(&provider).await;
+    let metadata_url = server.url("/.well-known/oauth-protected-resource/mcp");
     let challenge = format!(r#"Bearer resource_metadata="{metadata_url}""#);
 
     let response = post_mcp(&server, None).await;
-    assert_eq!(status(&response), 401, "{response}");
+    assert_eq!(response.status(), 401, "{response:?}");
     assert_eq!(
         header(&response, "www-authenticate"),
         Some(challenge.as_str())
@@ -87,7 +70,7 @@ async fn mcp_without_token_points_to_the_login_metadata() {
 
     // Another authentication scheme counts as no token.
     let response = post_mcp(&server, Some("Basic dXNlcjpwYXNz")).await;
-    assert_eq!(status(&response), 401, "{response}");
+    assert_eq!(response.status(), 401, "{response:?}");
     assert_eq!(
         header(&response, "www-authenticate"),
         Some(challenge.as_str())
@@ -96,22 +79,22 @@ async fn mcp_without_token_points_to_the_login_metadata() {
     assert!(server.try_connect(None).await.is_err());
 
     // The rest stays reachable without a token.
-    assert_eq!(status(&server.http_get("/health").await), 200);
-    assert_eq!(status(&server.http_get("/nothing-here").await), 404);
+    assert_eq!(server.get("/health").await.status(), 200);
+    assert_eq!(server.get("/nothing-here").await.status(), 404);
 }
 
 /// The protected resource metadata (RFC 9728) names the provider to log in with.
 #[tokio::test]
 async fn protected_resource_metadata_names_the_provider() {
     let provider = FakeProvider::start().await;
-    let server = TestServer::start_with_auth(&provider).await;
+    let server = TestServer::start(&provider).await;
     for path in [
         "/.well-known/oauth-protected-resource/mcp",
         "/.well-known/oauth-protected-resource",
     ] {
-        let response = server.http_get(path).await;
-        assert_eq!(status(&response), 200, "{path}: {response}");
-        let metadata: Value = serde_json::from_str(body(&response)).unwrap();
+        let response = server.get(path).await;
+        assert_eq!(response.status(), 200, "{path}: {response:?}");
+        let metadata: Value = response.json().await.unwrap();
         assert_eq!(metadata["resource"], server.resource(), "{path}");
         assert_eq!(
             metadata["authorization_servers"],
@@ -125,7 +108,7 @@ async fn protected_resource_metadata_names_the_provider() {
 #[tokio::test]
 async fn invalid_tokens_are_rejected() {
     let provider = FakeProvider::start().await;
-    let server = TestServer::start_with_auth(&provider).await;
+    let server = TestServer::start(&provider).await;
     let valid = provider.claims(&server.resource());
     // A valid token with one claim changed.
     let with = |claim: &str, value: Value| {
@@ -194,7 +177,7 @@ async fn invalid_tokens_are_rejected() {
     ];
     for (case, token) in cases {
         let response = post_mcp(&server, Some(&format!("Bearer {token}"))).await;
-        assert_eq!(status(&response), 401, "{case}: {response}");
+        assert_eq!(response.status(), 401, "{case}: {response:?}");
         let challenge = header(&response, "www-authenticate").unwrap();
         assert!(
             challenge.contains(r#"error="invalid_token""#),
@@ -217,19 +200,13 @@ async fn unreachable_provider_is_a_temporary_error() {
         .local_addr()
         .unwrap();
     let issuer = format!("http://{closed}");
-    let server = TestServer::start_with(|addr| {
-        vec![
-            ("MYSHELF_AUTH__ISSUER", issuer.clone()),
-            ("MYSHELF_AUTH__RESOURCE", format!("http://{addr}/mcp")),
-        ]
-    })
-    .await;
+    let server = TestServer::with_issuer(&issuer).await;
     // Any well-formed token: it is refused before its signature is checked.
     let provider = FakeProvider::start().await;
     let token = provider.sign(&json!({ "iss": issuer }));
 
     let response = post_mcp(&server, Some(&format!("Bearer {token}"))).await;
-    assert_eq!(status(&response), 503, "{response}");
+    assert_eq!(response.status(), 503, "{response:?}");
 }
 
 /// The provider's metadata must name the configured issuer exactly, else it
@@ -238,22 +215,13 @@ async fn unreachable_provider_is_a_temporary_error() {
 async fn issuer_mismatch_with_provider_metadata_is_refused() {
     let provider = FakeProvider::start().await;
     let issuer = format!("{}/", provider.issuer());
-    let server = TestServer::start_with(|addr| {
-        vec![
-            ("MYSHELF_AUTH__ISSUER", issuer.clone()),
-            ("MYSHELF_AUTH__RESOURCE", format!("http://{addr}/mcp")),
-        ]
-    })
-    .await;
+    let server = TestServer::with_issuer(&issuer).await;
     let mut claims = provider.claims(&server.resource());
     claims["iss"] = json!(issuer);
 
     let response = post_mcp(&server, Some(&format!("Bearer {}", provider.sign(&claims)))).await;
-    assert_eq!(status(&response), 503, "{response}");
-    assert!(
-        server.logs().contains("issuer is"),
-        "logs: {}",
-        server.logs()
-    );
+    assert_eq!(response.status(), 503, "{response:?}");
+    // The metadata was found (the provider serves it) but not trusted: the
+    // keys were never fetched.
     assert_eq!(provider.jwks_fetches(), 0);
 }

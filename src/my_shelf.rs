@@ -8,7 +8,7 @@ use rmcp::{tool, tool_router};
 use crate::auth::AuthUser;
 
 // `#[derive(Clone)]` auto-generates a `.clone()` method. The MCP service creates a
-// fresh server handler per request (see the closure in `main`), and the macros
+// fresh server handler per request (see the closure in `mcp_service`, `lib.rs`), and the macros
 // require the type to be cloneable.
 #[derive(Clone)]
 // A "unit struct": a struct with no fields. We have no state yet (no database etc.).

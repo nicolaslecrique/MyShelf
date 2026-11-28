@@ -112,7 +112,8 @@ Cockpit's Grafana (Explore), adding `| json` to filter on fields, e.g.
 
 | File | Role |
 |---|---|
-| `src/main.rs` | Wires everything: HTTP routes, `/mcp` behind login, graceful shutdown |
+| `src/lib.rs` | Wires the app: HTTP routes, `/mcp` behind login, request logs |
+| `src/main.rs` | The program: loads the config, listens, graceful shutdown |
 | `src/config.rs` | Configuration (defaults, `myshelf.toml`, `MYSHELF_*` env vars) |
 | `src/auth.rs` | Checks OAuth access tokens and serves the protected resource metadata |
 | `src/my_shelf.rs` | The MCP tools |
@@ -120,7 +121,7 @@ Cockpit's Grafana (Explore), adding `| json` to filter on fields, e.g.
 
 **Rule: `auth.rs` does not depend on the rest of the app.** It never imports
 from `crate::` (no `Config`, no `MyShelf`) and has no built-in values (URLs,
-durations, names): everything comes from `AuthSettings`, which `main.rs` builds
+durations, names): everything comes from `AuthSettings`, which `lib.rs` builds
 from the config. Only external crates (axum, rmcp, jsonwebtoken, reqwest...)
 are allowed, so it could be moved to its own crate and used by another app.
 Nothing checks this automatically yet: keep it in mind when changing it.
