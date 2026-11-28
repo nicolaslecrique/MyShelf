@@ -1,7 +1,10 @@
 # Single source of truth for all checks, used by both CI and local runs.
 
-# Local checks, cheapest first, fail fast. `deny` is left out: CI runs it.
+# Dev loop: quick checks, cheapest first, fail fast.
 check: fmt clippy test
+
+# Before committing: everything CI runs (its jobs call these same recipes).
+full-check: fmt clippy coverage deny
 
 fmt:
     cargo fmt --all -- --check
@@ -9,13 +12,17 @@ fmt:
 clippy:
     cargo clippy --all-targets --all-features --locked -- -D warnings
 
+test:
+    cargo test --all-features --locked
+
 # Runs the tests under coverage (needs cargo-llvm-cov) and fails if line coverage
 # drops below 95%. Stable Rust can't exclude code from coverage, so it's a floor.
-test:
+# Slower than `test`: cargo-llvm-cov rebuilds the crate from scratch on every
+# run, so stale artifacts can't skew the number.
+coverage:
     cargo llvm-cov --all-features --locked --show-missing-lines --fail-under-lines 95
 
-# Licenses, advisories, banned/unknown sources (needs cargo-deny). Run by CI,
-# not by `check`.
+# Licenses, advisories, banned/unknown sources (needs cargo-deny).
 deny:
     cargo deny check
 
