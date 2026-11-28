@@ -117,7 +117,7 @@ fn mcp_service(config: &Config) -> StreamableHttpService<MyShelf, NeverSessionMa
         // 1) A *factory closure* (`|| ...` is an anonymous function with no args).
         //    It is called to create a handler for each request. It wraps the
         //    handler in `Ok` because creation is allowed to fail.
-        || Ok(MyShelf::new()),
+        || Ok(MyShelf),
         // 2) The session manager, wrapped in `Arc` so it can be shared across threads.
         //    Here: none (stateless).
         Arc::new(NeverSessionManager::default()),

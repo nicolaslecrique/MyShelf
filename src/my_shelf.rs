@@ -1,11 +1,9 @@
 // The MyShelf MCP server: the type that holds our tools and its tool router.
 
-// `tool`, `tool_router` and `tool_handler` are *macros* (code that writes code at
-// compile time). They save us from hand-writing the MCP plumbing (tool listing,
-// JSON schemas, request dispatch).
-use rmcp::{
-    ServerHandler, handler::server::router::tool::ToolRouter, tool, tool_handler, tool_router,
-};
+// `tool` and `tool_router` are *macros* (code that writes code at compile time).
+// They save us from hand-writing the MCP plumbing (tool listing, JSON schemas,
+// request dispatch).
+use rmcp::{tool, tool_router};
 
 use crate::auth::AuthUser;
 
@@ -13,25 +11,20 @@ use crate::auth::AuthUser;
 // fresh server handler per request (see the closure in `main`), and the macros
 // require the type to be cloneable.
 #[derive(Clone)]
-// The type that *is* our MCP server; its `#[tool]` methods become MCP tools.
-// No state yet (no database etc.), only its tool router.
-pub struct MyShelf {
-    tool_router: ToolRouter<Self>,
-}
+// A "unit struct": a struct with no fields. We have no state yet (no database etc.).
+// This is the type that *is* our MCP server; its `#[tool]` methods become MCP tools.
+pub struct MyShelf;
 
-// `#[tool_router]` is applied to an `impl` block (where methods are defined). It
-// scans the methods marked `#[tool]` and generates a function
-// `Self::tool_router()` returning a router that maps tool names to those methods.
+// `#[tool_router(server_handler)]` is applied to an `impl` block (where methods
+// are defined). It scans the methods marked `#[tool]` and generates:
+//  - a router mapping tool names to methods, and
+//  - (because of `server_handler`) the implementation of rmcp's `ServerHandler`
+//    trait, i.e. the glue that answers MCP requests like "list tools"/"call tool".
+// Without this, `MyShelf` would be a plain struct that MCP clients can't talk to.
 // Every tool is behind login: the login middleware (`Auth::protect` in
 // `auth.rs`) has already checked the access token.
-#[tool_router]
+#[tool_router(server_handler)]
 impl MyShelf {
-    pub fn new() -> Self {
-        Self {
-            tool_router: Self::tool_router(),
-        }
-    }
-
     // `///` is a *doc comment*. rmcp reuses it as the tool's description, which
     // is sent to the AI client so it knows WHEN to call this tool. So write
     // these for the model, not just for humans.
@@ -58,9 +51,3 @@ impl MyShelf {
         )
     }
 }
-
-// The implementation of rmcp's `ServerHandler` trait, i.e. the glue that answers
-// MCP requests like "list tools"/"call tool", using this instance's tool router.
-// Without this, `MyShelf` would be a plain struct that MCP clients can't talk to.
-#[tool_handler(router = self.tool_router)]
-impl ServerHandler for MyShelf {}
