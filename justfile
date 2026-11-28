@@ -1,7 +1,7 @@
 # Single source of truth for all checks, used by both CI and local runs.
 
-# Run everything, cheapest first, fail fast.
-check: fmt clippy test deny
+# Local checks, cheapest first, fail fast. `deny` is left out: CI runs it.
+check: fmt clippy test
 
 fmt:
     cargo fmt --all -- --check
@@ -14,7 +14,8 @@ clippy:
 test:
     cargo llvm-cov --all-features --locked --show-missing-lines --fail-under-lines 95
 
-# Licenses, advisories, banned/unknown sources (needs cargo-deny).
+# Licenses, advisories, banned/unknown sources (needs cargo-deny). Run by CI,
+# not by `check`.
 deny:
     cargo deny check
 

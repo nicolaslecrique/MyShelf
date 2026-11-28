@@ -29,4 +29,4 @@ else
   cargo install cargo-llvm-cov --locked
 fi
 
-echo "Done. Run 'just' to execute all checks."
+echo "Done. Run 'just' to execute the local checks ('just deny' runs on CI)."
