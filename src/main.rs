@@ -1,8 +1,7 @@
 // BACKGROUND: MCP (Model Context Protocol) is a protocol that lets an AI client
 // (e.g. Claude) discover and call "tools" exposed by a server. This file is such
-// a server. It serves MCP over HTTP at two endpoints:
-// - /mcp, for logged-in users (see `auth.rs`): every tool,
-// - /public/mcp, with no login: only the tools that need none (`hello_world`).
+// a server. It serves MCP over HTTP at /mcp, for logged-in users only (see
+// `auth.rs`).
 
 // `#![...]` (with the `!`) is an *inner attribute*: it applies to the whole file/crate.
 // `allow(...)` silences a lint (a compiler/clippy warning). This project sets clippy
@@ -48,7 +47,7 @@ use rmcp::transport::streamable_http_server::{
 // Result from main lets us use `?` below, and Rust prints the error to stderr and
 // exits with a non-zero code if it fails.
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let config = Config::load()?;
+    let config = Config::load().map_err(|e| format!("config: {e}"))?;
     logging::init(&config)?;
     // The log field is named after the variable. (Computed first: coverage
     // reports expressions written inside `tracing` macros as missed even when
@@ -56,34 +55,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let version = env!("CARGO_PKG_VERSION");
     tracing::info!(version, "starting");
 
-    // `axum::Router` maps URL paths to handlers. `nest_service("/public/mcp", ...)`
-    // says: "every request whose path starts with /public/mcp is handled by this
-    // MCP service". `/health` is a liveness probe for the platform (e.g.
-    // Scaleway's health check).
-    let mut app = axum::Router::new()
+    let auth = Auth::new(auth_settings(&config.auth)).map_err(|e| format!("auth: {e}"))?;
+    // `axum::Router` maps URL paths to handlers. `nest_service("/mcp", ...)` says:
+    // "every request whose path starts with /mcp is handled by this MCP service".
+    let mcp = axum::Router::new().nest_service("/mcp", mcp_service(&config));
+    let app = axum::Router::new()
+        // A liveness probe for the platform (e.g. Scaleway's health check).
         .route("/health", axum::routing::get(|| async { "ok" }))
-        .nest_service("/public/mcp", mcp_service(MyShelf::public, &config));
-
-    // `/mcp` is served only when login is configured, so that it can never be
-    // reached without a token by mistake.
-    if let Some(auth_config) = &config.auth {
-        let auth =
-            Arc::new(Auth::new(auth_settings(auth_config)).map_err(|e| format!("auth: {e}"))?);
-        let mcp = axum::Router::new()
-            .nest_service("/mcp", mcp_service(MyShelf::logged_in, &config))
-            // `.layer` on this small router wraps only `/mcp`: every request
-            // goes through `require_login` first.
-            .layer(axum::middleware::from_fn_with_state(
-                Arc::clone(&auth),
-                auth::require_login,
-            ));
-        // `merge` adds another router's routes to this one.
-        app = app.merge(mcp).merge(auth.routes());
-    } else {
-        tracing::warn!("auth is not configured: /mcp is disabled, only /public/mcp is served");
-    }
-    // `.layer(...)` wraps every route with `log_request`.
-    let app = app.layer(axum::middleware::from_fn(log_request));
+        // `merge` adds another router's routes to this one. `protect` puts `/mcp`
+        // behind login and adds the routes clients use to find how to log in.
+        .merge(auth.protect(mcp))
+        // `.layer(...)` wraps every route with `log_request`.
+        .layer(axum::middleware::from_fn(log_request));
 
     // Open a TCP socket on port 3000 and start listening.
     // - 127.0.0.1 = localhost only: other machines can't connect (safer for dev;
@@ -99,12 +82,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Logs that the server is up and which URL to give your MCP client.
     // `tracing::info!` (the `!` marks a macro) records an event with named
     // fields; `logging.rs` decides how it is written.
-    let path = if config.auth.is_some() {
-        "/mcp"
-    } else {
-        "/public/mcp"
-    };
-    let url = format!("http://{addr}{path}");
+    let url = format!("http://{addr}/mcp");
     tracing::info!(url, "listening");
 
     // Run the HTTP server: accept connections and route them through `app`.
@@ -133,20 +111,13 @@ fn auth_settings(config: &AuthConfig) -> AuthSettings {
     }
 }
 
-/// Builds an MCP-over-HTTP service whose handler is created by `new_handler`.
-///
-/// `fn() -> MyShelf` is the type of a plain function taking no argument and
-/// returning a `MyShelf`, e.g. `MyShelf::public`.
-fn mcp_service(
-    new_handler: fn() -> MyShelf,
-    config: &Config,
-) -> StreamableHttpService<MyShelf, NeverSessionManager> {
+/// Builds the MCP-over-HTTP service serving `MyShelf`'s tools.
+fn mcp_service(config: &Config) -> StreamableHttpService<MyShelf, NeverSessionManager> {
     StreamableHttpService::new(
         // 1) A *factory closure* (`|| ...` is an anonymous function with no args).
         //    It is called to create a handler for each request. It wraps the
-        //    handler in `Ok` because creation is allowed to fail. `move` copies
-        //    `new_handler` into the closure, which outlives this function.
-        move || Ok(new_handler()),
+        //    handler in `Ok` because creation is allowed to fail.
+        || Ok(MyShelf::new()),
         // 2) The session manager, wrapped in `Arc` so it can be shared across threads.
         //    Here: none (stateless).
         Arc::new(NeverSessionManager::default()),

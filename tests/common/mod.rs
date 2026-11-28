@@ -36,6 +36,15 @@ use rmcp::{
 /// The client handle returned by [`TestServer::connect`].
 pub type Client = RunningService<RoleClient, ()>;
 
+/// The environment variables configuring login through `issuer`, for a server
+/// listening on `addr`.
+fn auth_env(issuer: String, addr: SocketAddr) -> Vec<(&'static str, String)> {
+    vec![
+        ("MYSHELF_AUTH__ISSUER", issuer),
+        ("MYSHELF_AUTH__RESOURCE", format!("http://{addr}/mcp")),
+    ]
+}
+
 /// A running server process, killed automatically when this value is dropped.
 ///
 /// WHY: if a test fails (panics) halfway, we'd otherwise leave a server process
@@ -76,21 +85,17 @@ impl Drop for TestServer {
 }
 
 impl TestServer {
-    /// Starts the server without login configured (only `/public/mcp` served).
+    /// Starts the server with login through a provider that doesn't exist, for
+    /// tests that never log in: the server only contacts its provider to check
+    /// a token.
     pub async fn start() -> Self {
-        Self::start_with(|_| Vec::new()).await
+        Self::start_with(|addr| auth_env("https://provider.invalid".to_string(), addr)).await
     }
 
     /// Starts the server with login through `provider`.
     pub async fn start_with_auth(provider: &FakeProvider) -> Self {
         let issuer = provider.issuer();
-        Self::start_with(|addr| {
-            vec![
-                ("MYSHELF_AUTH__ISSUER", issuer),
-                ("MYSHELF_AUTH__RESOURCE", format!("http://{addr}/mcp")),
-            ]
-        })
-        .await
+        Self::start_with(|addr| auth_env(issuer, addr)).await
     }
 
     /// Starts the server on a free port and waits until it accepts connections.
@@ -212,18 +217,17 @@ impl TestServer {
         response
     }
 
-    /// Connects an MCP client to `/public/mcp` (no login).
-    pub async fn connect(&self) -> Client {
-        self.try_connect("/public/mcp", None)
+    /// Connects an MCP client to `/mcp`, logged in as `provider`'s test user.
+    pub async fn connect(&self, provider: &FakeProvider) -> Client {
+        let token = provider.sign(&provider.claims(&self.resource()));
+        self.try_connect(Some(&token))
             .await
             .expect("MCP handshake failed")
     }
 
-    /// Connects an MCP client to `path`, sending `token` as a bearer token.
-    pub async fn try_connect(&self, path: &str, token: Option<&str>) -> Result<Client, String> {
-        // The paths match the `nest_service(...)` calls in `main.rs`.
-        let mut config =
-            StreamableHttpClientTransportConfig::with_uri(format!("http://{}{path}", self.addr));
+    /// Connects an MCP client to `/mcp`, sending `token` as a bearer token.
+    pub async fn try_connect(&self, token: Option<&str>) -> Result<Client, String> {
+        let mut config = StreamableHttpClientTransportConfig::with_uri(self.resource());
         if let Some(token) = token {
             config = config.auth_header(token);
         }

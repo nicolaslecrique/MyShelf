@@ -1,6 +1,6 @@
-//! End-to-end test of the public MCP endpoint (`/public/mcp`, no login) and its
-//! `hello_world` tool: talks to the real server binary as an MCP client over
-//! HTTP. Login on `/mcp` is tested in `auth.rs`.
+//! End-to-end test of the MCP endpoint (`/mcp`) and its `hello_world` tool:
+//! talks to the real server binary as a logged-in MCP client over HTTP. Login
+//! itself is tested in `auth.rs`.
 //!
 //! WHY end-to-end: unit tests can't catch wiring mistakes (wrong route, broken
 //! session handling, tool not registered). Here we exercise exactly what a real
@@ -11,7 +11,7 @@
 
 mod common;
 
-use common::TestServer;
+use common::{FakeProvider, TestServer};
 // The request-parameters type for "call a tool" (tool name + arguments).
 use rmcp::model::CallToolRequestParams;
 
@@ -20,8 +20,9 @@ use rmcp::model::CallToolRequestParams;
 #[tokio::test]
 async fn hello_world_tool_works_end_to_end() {
     // Kept alive until the end of the test; dropping it kills the server.
-    let server = TestServer::start().await;
-    let client = server.connect().await;
+    let provider = FakeProvider::start().await;
+    let server = TestServer::start_with_auth(&provider).await;
+    let client = server.connect(&provider).await;
 
     // STEP 1 - discovery: ask the server which tools it offers (MCP `tools/list`).
     // `_all_` follows pagination so we get every tool, not just the first page.
@@ -31,11 +32,6 @@ async fn hello_world_tool_works_end_to_end() {
     // prints the whole list in debug format to show what was actually returned.
     assert!(
         tools.iter().any(|t| t.name == "hello_world"),
-        "tools: {tools:?}"
-    );
-    // Tools that need a logged-in user are not offered here.
-    assert!(
-        !tools.iter().any(|t| t.name == "hello_me"),
         "tools: {tools:?}"
     );
 
@@ -66,12 +62,20 @@ async fn hello_world_tool_works_end_to_end() {
     client.cancel().await.ok();
 }
 
-/// Without login configured, `/mcp` is not served at all.
-#[tokio::test]
-async fn mcp_is_not_served_without_auth_config() {
-    let server = TestServer::start().await;
-    let response = server.http_request("POST", "/mcp", &[], "{}").await;
-    assert!(response.starts_with("HTTP/1.1 404"), "response: {response}");
+/// Without login configured, the server refuses to start, so `/mcp` is never
+/// served without a token by mistake.
+#[test]
+fn server_does_not_start_without_auth_config() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_myshelf"))
+        // No config file, and no `MYSHELF_AUTH__*` the developer may have set.
+        .env("MYSHELF_CONFIG", "/nonexistent/myshelf.toml")
+        .env_remove("MYSHELF_AUTH__ISSUER")
+        .env_remove("MYSHELF_AUTH__RESOURCE")
+        .output()
+        .expect("failed to run server");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "stderr: {stderr}");
+    assert!(stderr.contains("missing field `auth`"), "stderr: {stderr}");
 }
 
 /// The platform's liveness probe: `/health` must answer 200 "ok".

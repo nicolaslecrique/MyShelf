@@ -19,21 +19,24 @@ variable "image_tag" {
   description = "Image tag to deploy: a full commit sha CI has published (`just deploy` passes the current HEAD)."
 }
 
-# Login for /mcp. Both empty (the default): /mcp is not served, only
-# /public/mcp (no login).
+# Login for /mcp, required. Checked here because a bad value would only show up
+# as a container that never starts.
 variable "auth_issuer" {
   type        = string
-  default     = ""
   description = "Issuer URL of the OAuth / OpenID Connect provider users log in with, exactly as in its tokens' `iss` claim (e.g. your WorkOS AuthKit domain, https://<name>.authkit.app)."
+
+  validation {
+    condition     = startswith(var.auth_issuer, "https://")
+    error_message = "auth_issuer must be an https:// URL."
+  }
 }
 
 variable "auth_resource" {
   type        = string
-  default     = ""
-  description = "Public URL of /mcp (the `mcp_url` output, or your custom domain + /mcp), registered with the provider as the tokens' audience."
+  description = "Public URL of /mcp (the `mcp_url` output, or your custom domain + /mcp), registered with the provider as the tokens' audience. Before the first deploy, when `mcp_url` is not known yet, any https:// URL (see README)."
 
   validation {
-    condition     = (var.auth_issuer == "") == (var.auth_resource == "")
-    error_message = "Set both auth_issuer and auth_resource, or neither."
+    condition     = startswith(var.auth_resource, "https://")
+    error_message = "auth_resource must be an https:// URL."
   }
 }

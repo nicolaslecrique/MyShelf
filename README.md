@@ -22,8 +22,8 @@ just deploy    # deploys the image built for the current commit (HEAD)
 Without the two files (e.g. in CI), pass the same values directly:
 `TF_VAR_project_id=... just tf init -backend-config=bucket=...`.
 
-`just deploy` prints `mcp_url` (needs login, served once login is configured,
-see [Login](#login)) and `public_mcp_url` (no login, public tools only).
+`just deploy` prints `mcp_url`, the MCP endpoint. It needs login: set
+`auth_issuer` and `auth_resource` first, see [Login](#login).
 
 ### Deploy from GitHub Actions
 
@@ -34,17 +34,14 @@ ghcr.io before running `terraform apply`. Once, in Settings > Environments,
 create a `production` environment with:
 
 - secrets `SCW_ACCESS_KEY` and `SCW_SECRET_KEY`
-- variables `SCW_PROJECT_ID` and `TF_STATE_BUCKET`, and optionally
-  `AUTH_ISSUER` and `AUTH_RESOURCE` (see [Login](#login))
+- variables `SCW_PROJECT_ID`, `TF_STATE_BUCKET`, `AUTH_ISSUER` and
+  `AUTH_RESOURCE` (see [Login](#login))
 - optionally, required reviewers, so every run waits for an approval
 
 ## Login
 
-MyShelf serves MCP at two endpoints:
-
-- `/mcp`: every tool, for logged-in users only. Served only when login is
-  configured.
-- `/public/mcp`: no login, public tools only (`hello_world`).
+MyShelf serves MCP at `/mcp`, for logged-in users only. Login must be
+configured: the server doesn't start without it.
 
 Login follows the MCP authorization spec (OAuth 2.1), which Claude, ChatGPT, Le
 Chat and Gemini all implement. MyShelf never handles passwords: an identity
@@ -72,11 +69,15 @@ Pick the final issuer URL (e.g. a custom domain) before having users.
 
 Configuration: `[auth]` in `myshelf.toml` (see `myshelf.example.toml`) or the
 `MYSHELF_AUTH__*` env vars; on Scaleway, the `auth_issuer` and `auth_resource`
-Terraform variables.
+Terraform variables. The provider is only contacted when a token is checked,
+so the server starts even with placeholder values.
 
 ### With WorkOS AuthKit
 
-1. Deploy once without login to get `mcp_url`.
+1. Deploy once to get `mcp_url`, with placeholders, since it isn't known yet:
+   `auth_issuer = "https://auth.example.com"` and
+   `auth_resource = "https://placeholder.example.com/mcp"`. `/mcp` refuses
+   every token until step 3.
 2. In the WorkOS dashboard:
    - enable **Dynamic Client Registration** and **Client ID Metadata
      Document** (AuthKit's MCP settings), so AI apps can register themselves,
@@ -111,7 +112,7 @@ Cockpit's Grafana (Explore), adding `| json` to filter on fields, e.g.
 
 | File | Role |
 |---|---|
-| `src/main.rs` | Wires everything: HTTP routes, `/mcp` behind login, `/public/mcp`, graceful shutdown |
+| `src/main.rs` | Wires everything: HTTP routes, `/mcp` behind login, graceful shutdown |
 | `src/config.rs` | Configuration (defaults, `myshelf.toml`, `MYSHELF_*` env vars) |
 | `src/auth.rs` | Checks OAuth access tokens and serves the protected resource metadata |
 | `src/my_shelf.rs` | The MCP tools |

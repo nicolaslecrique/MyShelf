@@ -10,38 +10,28 @@ use rmcp::{
 use crate::auth::AuthUser;
 
 // `#[derive(Clone)]` auto-generates a `.clone()` method. The MCP service creates a
-// fresh server handler per request (see the closures in `main`), and the macros
+// fresh server handler per request (see the closure in `main`), and the macros
 // require the type to be cloneable.
 #[derive(Clone)]
 // The type that *is* our MCP server; its `#[tool]` methods become MCP tools.
-// No state yet (no database etc.), only which tools this instance exposes: the
-// same type serves both endpoints, with different tool sets.
+// No state yet (no database etc.), only its tool router.
 pub struct MyShelf {
     tool_router: ToolRouter<Self>,
 }
 
+// `#[tool_router]` is applied to an `impl` block (where methods are defined). It
+// scans the methods marked `#[tool]` and generates a function
+// `Self::tool_router()` returning a router that maps tool names to those methods.
+// Every tool is behind login: the login middleware (`Auth::protect` in
+// `auth.rs`) has already checked the access token.
+#[tool_router]
 impl MyShelf {
-    /// For `/public/mcp`, which needs no login: only the public tools.
-    pub fn public() -> Self {
+    pub fn new() -> Self {
         Self {
-            tool_router: Self::public_tools(),
+            tool_router: Self::tool_router(),
         }
     }
 
-    /// For `/mcp`, behind login: every tool. (`+` merges two tool routers.)
-    pub fn logged_in() -> Self {
-        Self {
-            tool_router: Self::public_tools() + Self::user_tools(),
-        }
-    }
-}
-
-// `#[tool_router(router = public_tools)]` is applied to an `impl` block (where
-// methods are defined). It scans the methods marked `#[tool]` and generates a
-// function `Self::public_tools()` returning a router that maps tool names to
-// those methods. Tools that need no login go here.
-#[tool_router(router = public_tools)]
-impl MyShelf {
     // `///` is a *doc comment*. rmcp reuses it as the tool's description, which
     // is sent to the AI client so it knows WHEN to call this tool. So write
     // these for the model, not just for humans.
@@ -61,12 +51,7 @@ impl MyShelf {
         // `.to_string()` makes an owned `String`, which is what we promised to return.
         "Hello, world! This is MyShelf.".to_string()
     }
-}
 
-// Tools that need a logged-in user. They are only on `/mcp`, where the login
-// middleware (`auth::require_login`) has already checked the access token.
-#[tool_router(router = user_tools)]
-impl MyShelf {
     /// Greet the logged-in user, confirming `MyShelf` knows who they are.
     #[tool]
     // `user: AuthUser`: rmcp fills this parameter from the request (see

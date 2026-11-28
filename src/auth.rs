@@ -93,7 +93,7 @@ impl<C: AsRequestContext> FromContextPart<C> for AuthUser {
             .get::<Parts>()
             .and_then(|parts| parts.extensions.get::<AuthUser>())
             .cloned()
-            // Only reachable if a login-only tool is served without `require_login`.
+            // Only reachable if a tool is served without `Auth::protect`.
             .ok_or_else(|| ErrorData::internal_error("this tool needs a logged-in user", None))
     }
 }
@@ -182,8 +182,23 @@ impl Auth {
         })
     }
 
+    /// Puts every route of `router` behind login, and adds the public routes
+    /// clients use to discover how to log in.
+    pub fn protect(self, router: Router) -> Router {
+        let auth = Arc::new(self);
+        router
+            // `route_layer` (not `layer`): only requests matching one of
+            // `router`'s routes need a token; any other path still gets a 404.
+            .route_layer(axum::middleware::from_fn_with_state(
+                Arc::clone(&auth),
+                require_login,
+            ))
+            // Added after the layer, so these stay reachable without a token.
+            .merge(auth.routes())
+    }
+
     /// The public routes clients use to discover how to log in.
-    pub fn routes(self: &Arc<Self>) -> Router {
+    fn routes(self: &Arc<Self>) -> Router {
         // Served at the RFC 9728 path and, for clients that only try that one,
         // at the bare `/.well-known/oauth-protected-resource`.
         let mut paths = vec!["/.well-known/oauth-protected-resource".to_string()];
@@ -330,7 +345,7 @@ impl Auth {
 
 /// Middleware: lets the request through only with a valid access token, and
 /// makes the user available to the handlers (see `AuthUser`).
-pub async fn require_login(
+async fn require_login(
     State(auth): State<Arc<Auth>>,
     mut request: Request,
     next: Next,

@@ -1,20 +1,22 @@
 use figment::{
     Figment,
-    providers::{Env, Format, Serialized, Toml},
+    providers::{Env, Format, Toml},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 /// Server configuration, loaded with figment from (lowest to highest priority):
-/// 1. built-in defaults (the single source of truth, suited to local dev),
+/// 1. built-in defaults (the `#[serde(default = ...)]` functions below, suited
+///    to local dev); `auth` has none and must be set,
 /// 2. the optional TOML file `myshelf.toml` for local overrides (git-ignored,
 ///    see `myshelf.example.toml`; path overridable with `MYSHELF_CONFIG`;
 ///    a missing file is fine),
 /// 3. environment variables prefixed `MYSHELF_` (e.g. `MYSHELF_LISTEN_ADDRESS`),
 ///    which is how deployments configure the server. `__` separates nested keys:
 ///    `MYSHELF_AUTH__ISSUER` sets `auth.issuer`.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize)]
 pub struct Config {
     /// `host:port` the HTTP server binds to.
+    #[serde(default = "Config::default_listen_address")]
     pub listen_address: String,
     /// Host names accepted in the HTTP `Host` header (DNS-rebinding protection).
     /// Behind a platform like Scaleway this must include the public hostname,
@@ -22,19 +24,21 @@ pub struct Config {
     /// `MYSHELF_ALLOWED_HOSTS='["my-app.functions.fnc.fr-par.scw.cloud"]'`.
     /// An empty list (`'[]'`) accepts any host: use it only behind a gateway
     /// that already routes by hostname (the Scaleway deployment does).
+    #[serde(default = "Config::default_allowed_hosts")]
     pub allowed_hosts: Vec<String>,
     /// Which logs to keep: a default level plus optional
     /// per-crate levels, e.g. `info` or `debug,rmcp=warn`.
+    #[serde(default = "Config::default_log_filter")]
     pub log_filter: String,
-    /// Login for the `/mcp` endpoint. Without it, `/mcp` is not served (only
-    /// `/public/mcp` is): nothing is ever exposed unauthenticated by mistake.
-    pub auth: Option<AuthConfig>,
+    /// Login for the `/mcp` endpoint. Required: the server doesn't start
+    /// without it, so `/mcp` is never exposed unauthenticated by mistake.
+    pub auth: AuthConfig,
 }
 
 /// The `OAuth` / `OpenID Connect` provider users log in with (`WorkOS` `AuthKit`,
 /// Keycloak, Logto...). `MyShelf` only checks the access tokens it issues, so
 /// nothing here is specific to one provider.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize)]
 pub struct AuthConfig {
     /// The provider's issuer URL, exactly as in its tokens' `iss` claim (and its
     /// metadata's `issuer` field), e.g. `https://auth.example.com`.
@@ -56,9 +60,7 @@ pub struct AuthConfig {
     pub http_timeout_secs: u64,
 }
 
-// WHY serde defaults here rather than in `Config::default`: `auth` is optional
-// (`None` by default), so its fields can't have defaults there; these fill in
-// whatever an `[auth]` section leaves out.
+// These fill in whatever an `[auth]` section leaves out.
 impl AuthConfig {
     fn default_keys_max_age_secs() -> u64 {
         3600
@@ -73,25 +75,27 @@ impl AuthConfig {
     }
 }
 
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            listen_address: "127.0.0.1:3000".to_string(),
-            allowed_hosts: ["localhost", "127.0.0.1", "::1"].map(String::from).to_vec(),
-            log_filter: "info,rmcp=warn".to_string(),
-            auth: None,
-        }
-    }
-}
-
 impl Config {
+    fn default_listen_address() -> String {
+        "127.0.0.1:3000".to_string()
+    }
+
+    fn default_allowed_hosts() -> Vec<String> {
+        ["localhost", "127.0.0.1", "::1"].map(String::from).to_vec()
+    }
+
+    fn default_log_filter() -> String {
+        "info,rmcp=warn".to_string()
+    }
+
     /// Loads the configuration from defaults, the TOML file and the environment.
     ///
     /// # Errors
-    /// Returns an error if the file is malformed or a value has the wrong type.
+    /// Returns an error if the file is malformed, a value has the wrong type,
+    /// or a required value (`auth`) is missing.
     pub fn load() -> Result<Self, Box<figment::Error>> {
         let path = std::env::var("MYSHELF_CONFIG").unwrap_or_else(|_| "myshelf.toml".to_string());
-        Figment::from(Serialized::defaults(Self::default()))
+        Figment::new()
             .merge(Toml::file(path))
             .merge(Env::prefixed("MYSHELF_").split("__"))
             .extract()

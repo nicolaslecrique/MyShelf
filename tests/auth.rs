@@ -42,13 +42,12 @@ async fn post_mcp(server: &TestServer, authorization: Option<&str>) -> String {
     server.http_request("POST", "/mcp", &headers, "{}").await
 }
 
-/// With a valid token, `/mcp` serves every tool, and tools know the user.
+/// With a valid token, `/mcp` serves its tools, and tools know the user.
 #[tokio::test]
 async fn logged_in_user_gets_every_tool() {
     let provider = FakeProvider::start().await;
     let server = TestServer::start_with_auth(&provider).await;
-    let token = provider.sign(&provider.claims(&server.resource()));
-    let client = server.try_connect("/mcp", Some(&token)).await.unwrap();
+    let client = server.connect(&provider).await;
 
     let tools = client.list_all_tools().await.unwrap();
     let names: Vec<_> = tools.iter().map(|tool| tool.name.as_ref()).collect();
@@ -98,11 +97,9 @@ async fn mcp_without_token_points_to_the_login_metadata() {
         Some(challenge.as_str())
     );
 
-    assert!(server.try_connect("/mcp", None).await.is_err());
+    assert!(server.try_connect(None).await.is_err());
 
     // The rest stays reachable without a token.
-    let client = server.try_connect("/public/mcp", None).await.unwrap();
-    client.cancel().await.ok();
     assert_eq!(status(&server.http_get("/health").await), 200);
     assert_eq!(status(&server.http_get("/nothing-here").await), 404);
 }
