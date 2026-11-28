@@ -11,6 +11,8 @@ yanked = "warn"
 
 [licenses]
 # Permissive licenses for dependencies, plus the project's own license.
+# Some are pre-approved before any dependency uses them: don't warn about those.
+unused-allowed-license = "allow"
 allow = [
     "MIT",
     "Apache-2.0",
