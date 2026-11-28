@@ -1,14 +1,10 @@
 //! End-to-end tests of login on `/mcp`: the server, over HTTP, checking tokens
-//! signed by a fake identity provider (see `common/provider.rs`).
+//! signed by a fake identity provider (see `provider.rs`). That a logged-in
+//! client can use the tools is tested in `mcp.rs`.
 
-mod common;
-
-use common::{
-    FakeProvider, TestServer,
-    provider::{KEY_ID, PUBLISHED_SECRET},
-};
+use crate::provider::{FakeProvider, KEY_ID, PUBLISHED_SECRET};
+use crate::support::TestServer;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
-use rmcp::model::CallToolRequestParams;
 use serde_json::{Value, json};
 
 /// The value of header `name` in `response`, if any.
@@ -27,27 +23,16 @@ async fn post_mcp(server: &TestServer, authorization: Option<&str>) -> reqwest::
     request.send().await.unwrap()
 }
 
-/// With a valid token, tools know the user. Listing and calling tools in
-/// general is tested in `mcp_e2e.rs`.
+/// The provider's keys are downloaded once, not on every request: a session
+/// (handshake, listing tools...) sends several, each with the token.
 #[tokio::test]
-async fn tools_know_the_logged_in_user() {
+async fn keys_are_downloaded_once_for_many_requests() {
     let provider = FakeProvider::start().await;
     let server = TestServer::start(&provider).await;
     let client = server.connect(&provider).await;
+    client.list_all_tools().await.unwrap();
+    client.list_all_tools().await.unwrap();
 
-    let result = client
-        .call_tool(CallToolRequestParams::new("hello_me"))
-        .await
-        .unwrap();
-    assert_eq!(result.is_error, Some(false));
-    let text = &result.content[0].as_text().expect("text content").text;
-    let issuer = provider.issuer();
-    assert_eq!(
-        text,
-        &format!("Hello, user-123! You are logged in to MyShelf (identity provider: {issuer}).")
-    );
-
-    // Several requests so far (handshake, call), one download of the keys.
     assert_eq!(provider.jwks_fetches(), 1);
     client.cancel().await.ok();
 }

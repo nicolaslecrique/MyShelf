@@ -6,11 +6,10 @@
 //! session handling, tool not registered). Here we exercise exactly what a real
 //! client like Claude would do: connect, discover tools, call one.
 //!
-//! The server/client setup lives in `common/mod.rs`.
+//! The server/client setup lives in `support.rs`.
 
-mod common;
-
-use common::{FakeProvider, TestServer};
+use crate::provider::FakeProvider;
+use crate::support::TestServer;
 // The request-parameters type for "call a tool" (tool name + arguments).
 use rmcp::model::CallToolRequestParams;
 
@@ -54,7 +53,7 @@ async fn hello_me_tool_works_end_to_end() {
         .text
         .clone();
     // The real check: the server returned exactly what `hello_me` should say,
-    // for the user the fake provider logged in.
+    // for the user the fake provider logged in: tools know who is calling.
     let issuer = provider.issuer();
     assert_eq!(
         text,

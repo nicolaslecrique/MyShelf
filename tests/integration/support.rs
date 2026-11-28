@@ -1,23 +1,6 @@
-//! Shared setup for end-to-end tests: serves the app over real HTTP inside the
-//! test process, connects an MCP client to it, and fakes an identity provider
-//! for the login tests.
-//!
-//! WHY in the test process, not by running the `myshelf` binary: no process to
-//! start, wait for and stop, and the config is passed as a value. Requests
-//! still go through a real socket, exactly as from Claude. What only the
-//! binary does (config loading, logs, signals) is tested in `binary.rs`.
-//!
-//! WHY `tests/common/mod.rs` and not `tests/common.rs`: Cargo compiles every
-//! top-level file in `tests/` as its own test crate. A file inside a subdirectory is
-//! not compiled on its own; test files pull it in with `mod common;`.
-//!
-//! Each test file compiles its own copy of this module and uses only part of it,
-//! so unused-code warnings here are expected.
-#![allow(dead_code)]
+//! [`TestServer`]: the app served on a free port, and MCP clients connected to it.
 
-pub mod provider;
-pub use provider::FakeProvider;
-
+use crate::provider::FakeProvider;
 use myshelf::config::Config;
 use rmcp::{
     // `ServiceExt` is a *trait* (a set of methods) that adds `.serve(transport)` to

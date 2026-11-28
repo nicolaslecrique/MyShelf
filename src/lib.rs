@@ -6,7 +6,7 @@
 // WHY a library (`lib.rs`) next to the binary (`main.rs`): Cargo builds them as
 // two crates, and `main.rs` uses this one as `myshelf::...`. Tests can import a
 // library but not a binary, so they build the app with `app()` and serve it
-// inside the test process (see `tests/common/mod.rs`). `main.rs` keeps only
+// inside the test process (see `tests/integration/main.rs`). `main.rs` keeps only
 // what is specific to running as a program: config loading, logging, the
 // listening socket and signals.
 

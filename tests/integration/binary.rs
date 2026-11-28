@@ -1,7 +1,7 @@
 //! Tests of what only the `myshelf` program does, so they run the compiled
 //! binary: refusing to start without login configured, JSON logs on stdout,
 //! and stopping cleanly on a signal. Everything else is tested in the test
-//! process (see `common/mod.rs`), which is simpler and faster.
+//! process (see `support.rs`), which is simpler and faster.
 
 use std::process::{Output, Stdio};
 use std::time::Duration;

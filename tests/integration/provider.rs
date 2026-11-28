@@ -2,7 +2,7 @@
 //! publishes its metadata and signing keys over HTTP, like a real one, and signs
 //! the tokens tests send to the server.
 //!
-//! It runs inside the test process; the server (a separate process) fetches its
+//! It runs inside the test process like the server, which still fetches its
 //! keys over HTTP, exactly as in production.
 
 use std::net::SocketAddr;
