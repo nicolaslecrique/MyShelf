@@ -35,30 +35,23 @@ impl MyShelf {
     // `///` is a *doc comment*. rmcp reuses it as the tool's description, which
     // is sent to the AI client so it knows WHEN to call this tool. So write
     // these for the model, not just for humans.
-    /// Say hello from `MyShelf`.
-    // Marks this method as an MCP tool. The tool name defaults to the function
-    // name (`hello_world`).
-    #[tool]
-    // Clippy pedantic warns when a method takes `&self` but never uses it. The
-    // macro needs the `&self` signature anyway, so we silence that warning.
-    #[allow(clippy::unused_self)]
-    // `fn` declares a function. `&self` = borrow the instance read-only (no
-    // ownership taken). `-> String` is the return type; rmcp converts it into an
-    // MCP text response. No `;` or `return` on the last line: in Rust the final
-    // expression of a block is its return value.
-    fn hello_world(&self) -> String {
-        // A string literal is a `&str` (borrowed text baked into the binary).
-        // `.to_string()` makes an owned `String`, which is what we promised to return.
-        "Hello, world! This is MyShelf.".to_string()
-    }
-
     /// Greet the logged-in user, confirming `MyShelf` knows who they are.
+    // Marks this method as an MCP tool. The tool name defaults to the function
+    // name (`hello_me`).
     #[tool]
-    // `user: AuthUser`: rmcp fills this parameter from the request (see
-    // `FromContextPart` in `auth.rs`), it is not an argument the AI sends. The
-    // macro needs it by value, hence the second `allow`.
+    // Clippy pedantic warns when a method takes `&self` but never uses it, and
+    // when an argument is taken by value but only read. The macro needs this
+    // exact signature anyway, so we silence both warnings.
     #[allow(clippy::unused_self, clippy::needless_pass_by_value)]
+    // `fn` declares a function. `&self` = borrow the instance read-only (no
+    // ownership taken). `user: AuthUser`: rmcp fills this parameter from the
+    // request (see `FromContextPart` in `auth.rs`), it is not an argument the AI
+    // sends. `-> String` is the return type; rmcp converts it into an MCP text
+    // response. No `;` or `return` on the last line: in Rust the final
+    // expression of a block is its return value.
     fn hello_me(&self, user: AuthUser) -> String {
+        // `format!` builds an owned `String`, filling each `{}` with the next
+        // argument.
         format!(
             "Hello, {}! You are logged in to MyShelf (identity provider: {}).",
             user.subject, user.issuer

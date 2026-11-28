@@ -42,17 +42,13 @@ async fn post_mcp(server: &TestServer, authorization: Option<&str>) -> String {
     server.http_request("POST", "/mcp", &headers, "{}").await
 }
 
-/// With a valid token, `/mcp` serves its tools, and tools know the user.
+/// With a valid token, tools know the user. Listing and calling tools in
+/// general is tested in `mcp_e2e.rs`.
 #[tokio::test]
-async fn logged_in_user_gets_every_tool() {
+async fn tools_know_the_logged_in_user() {
     let provider = FakeProvider::start().await;
     let server = TestServer::start_with_auth(&provider).await;
     let client = server.connect(&provider).await;
-
-    let tools = client.list_all_tools().await.unwrap();
-    let names: Vec<_> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-    assert!(names.contains(&"hello_world"), "tools: {names:?}");
-    assert!(names.contains(&"hello_me"), "tools: {names:?}");
 
     let result = client
         .call_tool(CallToolRequestParams::new("hello_me"))
@@ -66,7 +62,7 @@ async fn logged_in_user_gets_every_tool() {
         &format!("Hello, user-123! You are logged in to MyShelf (identity provider: {issuer}).")
     );
 
-    // Several requests so far (handshake, list, call), one download of the keys.
+    // Several requests so far (handshake, call), one download of the keys.
     assert_eq!(provider.jwks_fetches(), 1);
     client.cancel().await.ok();
 }
