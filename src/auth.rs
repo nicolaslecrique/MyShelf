@@ -157,11 +157,9 @@ impl Auth {
             .map_err(|e| format!("resource {:?}: {e}", settings.resource))?;
         // RFC 9728: the metadata of `https://host/mcp` is served at
         // `https://host/.well-known/oauth-protected-resource/mcp`.
-        let mut metadata_url = resource.clone();
-        metadata_url.set_path(&format!(
-            "/.well-known/oauth-protected-resource{}",
-            resource.path().trim_end_matches('/')
-        ));
+        let path = resource.path().trim_end_matches('/');
+        let metadata_url =
+            resource.join(&format!("/.well-known/oauth-protected-resource{path}"))?;
         Ok(Self {
             issuer: settings.issuer,
             jwks_uri: settings.jwks_uri,
