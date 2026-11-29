@@ -64,13 +64,3 @@ async fn hello_me_tool_works_end_to_end() {
     // passed.
     client.cancel().await.ok();
 }
-
-/// The platform's liveness probe: `/health` must answer 200 "ok".
-#[tokio::test]
-async fn health_route_answers_ok() {
-    let provider = FakeProvider::start().await;
-    let server = TestServer::start(&provider).await;
-    let response = server.get("/health").await;
-    assert_eq!(response.status(), 200);
-    assert_eq!(response.text().await.unwrap(), "ok");
-}

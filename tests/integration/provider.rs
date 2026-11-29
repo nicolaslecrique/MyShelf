@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 /// A throwaway RSA key used only by these tests (never in production).
 const SIGNING_KEY: &[u8] = include_bytes!("../fixtures/test_signing_key.pem");
 /// The key id (`kid`) the provider publishes its key under.
-pub const KEY_ID: &str = "test-key";
+const KEY_ID: &str = "test-key";
 /// A shared secret the provider also publishes (as `kid` `shared-secret`), which
 /// the server must never accept: anyone can read it from the key set.
 pub const PUBLISHED_SECRET: &[u8] = b"published-secret";

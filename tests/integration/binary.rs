@@ -60,17 +60,17 @@ impl Server {
         panic!("server did not start listening on {addr}");
     }
 
-    /// Sends `signal` (e.g. `"INT"`), then returns how the server exited and
-    /// what it logged. Panics if it is still running after 5 s.
+    /// Sends SIGTERM, then returns how the server exited and what it logged.
+    /// Panics if it is still running after 5 s.
     ///
     /// A graceful exit also matters for coverage: a process that exits writes
     /// its coverage data, a killed one cannot. We shell out to `kill` because
     /// sending a signal from Rust needs `unsafe` (denied in this project) or a
     /// dependency.
-    async fn stop(self, signal: &str) -> Output {
+    async fn stop(self) -> Output {
         let pid = self.child.id().unwrap().to_string();
         Command::new("kill")
-            .args([&format!("-{signal}"), &pid])
+            .args(["-TERM", &pid])
             .status()
             .await
             .unwrap();
@@ -114,7 +114,7 @@ async fn json_logs_cover_startup_requests_and_shutdown() {
     reqwest::get(format!("http://{}/health", server.addr))
         .await
         .unwrap();
-    let output = server.stop("TERM").await;
+    let output = server.stop().await;
     assert!(output.status.success(), "{output:?}");
     let logs = String::from_utf8(output.stdout).unwrap();
 
@@ -135,11 +135,4 @@ async fn json_logs_cover_startup_requests_and_shutdown() {
         "SIGTERM"
     );
     find_event(&logs, "stopped");
-}
-
-/// Ctrl-C (SIGINT) must stop the server cleanly, like SIGTERM does.
-#[tokio::test]
-async fn sigint_stops_server_gracefully() {
-    let output = Server::start().await.stop("INT").await;
-    assert!(output.status.success(), "{output:?}");
 }

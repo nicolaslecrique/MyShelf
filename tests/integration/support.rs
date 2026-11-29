@@ -73,21 +73,13 @@ impl TestServer {
     /// Connects an MCP client to `/mcp`, logged in as `provider`'s test user.
     pub async fn connect(&self, provider: &FakeProvider) -> Client {
         let token = provider.sign(&provider.claims(&self.resource()));
-        self.try_connect(Some(&token))
-            .await
-            .expect("MCP handshake failed")
-    }
-
-    /// Connects an MCP client to `/mcp`, sending `token` as a bearer token.
-    pub async fn try_connect(&self, token: Option<&str>) -> Result<Client, String> {
-        let mut config = StreamableHttpClientTransportConfig::with_uri(self.resource());
-        if let Some(token) = token {
-            config = config.auth_header(token);
-        }
+        // The token is sent as a bearer token with every request.
+        let config =
+            StreamableHttpClientTransportConfig::with_uri(self.resource()).auth_header(token);
         let transport = StreamableHttpClientTransport::from_config(config);
         // `()` is the simplest possible client handler (it ignores server-initiated
         // requests, which we don't need). `.serve(transport)` performs the MCP
         // handshake (the `initialize` exchange).
-        ().serve(transport).await.map_err(|e| e.to_string())
+        ().serve(transport).await.expect("MCP handshake failed")
     }
 }
