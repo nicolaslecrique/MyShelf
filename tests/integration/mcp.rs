@@ -21,14 +21,24 @@ async fn hello_me_tool_works_end_to_end() {
     let server = TestServer::start(&provider).await;
     let client = server.connect(&provider).await;
 
+    // The server introduced itself when the client connected: AI apps show this
+    // name and version to users.
+    let info = client.peer_info().expect("peer info");
+    let server_info = info.server_info.as_ref().expect("server info");
+    assert_eq!(server_info.name, "MyShelf");
+    assert_eq!(server_info.version, env!("CARGO_PKG_VERSION"));
+
     // STEP 1 - discovery: ask the server which tools it offers (MCP `tools/list`).
     // `_all_` follows pagination so we get every tool, not just the first page.
     let tools = client.list_all_tools().await.expect("list_tools failed");
-    // Check that our tool is advertised. `any` returns true if at least one tool
-    // has the right name. The second argument is the failure message; `{tools:?}`
-    // prints the whole list in debug format to show what was actually returned.
-    assert!(
-        tools.iter().any(|t| t.name == "hello_me"),
+    // Check that our tool is advertised, with the description that tells the AI
+    // when to call it. `find` returns the first tool with the right name. In the
+    // failure message, `{tools:?}` prints the whole list in debug format to show
+    // what was actually returned.
+    let tool = tools.iter().find(|t| t.name == "hello_me");
+    assert_eq!(
+        tool.and_then(|t| t.description.as_deref()),
+        Some("Greet the logged-in user, confirming `MyShelf` knows who they are."),
         "tools: {tools:?}"
     );
 
