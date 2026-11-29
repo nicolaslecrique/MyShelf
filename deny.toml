@@ -11,6 +11,8 @@ yanked = "warn"
 
 [licenses]
 # Permissive licenses for dependencies, plus the project's own license.
+# Some are pre-approved before any dependency uses them: don't warn about those.
+unused-allowed-license = "allow"
 allow = [
     "MIT",
     "Apache-2.0",
@@ -20,6 +22,9 @@ allow = [
     "ISC",
     "Unicode-3.0",
     "Zlib",
+    # Permissive license for data, here Mozilla's list of trusted TLS root
+    # certificates (webpki-root-certs, used by reqwest's TLS).
+    "CDLA-Permissive-2.0",
     "AGPL-3.0-only",
 ]
 

@@ -1,2 +1,7 @@
 # Copy to terraform.tfvars (git-ignored) and fill in.
 project_id = "00000000-0000-0000-0000-000000000000"
+
+# Login for /mcp (required). See README "Login".
+auth_issuer   = "https://<name>.authkit.app"
+auth_jwks_uri = "https://<name>.authkit.app/oauth2/jwks"
+auth_resource = "https://<container domain>/mcp"

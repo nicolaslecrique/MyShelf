@@ -1,19 +1,23 @@
 use figment::{
     Figment,
-    providers::{Env, Format, Serialized, Toml},
+    providers::{Env, Format, Toml},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use url::Url;
 
 /// Server configuration, loaded with figment from (lowest to highest priority):
-/// 1. built-in defaults (the single source of truth, suited to local dev),
+/// 1. built-in defaults (the `#[serde(default = ...)]` functions below, suited
+///    to local dev); `auth` has none and must be set,
 /// 2. the optional TOML file `myshelf.toml` for local overrides (git-ignored,
 ///    see `myshelf.example.toml`; path overridable with `MYSHELF_CONFIG`;
 ///    a missing file is fine),
 /// 3. environment variables prefixed `MYSHELF_` (e.g. `MYSHELF_LISTEN_ADDRESS`),
-///    which is how deployments configure the server.
-#[derive(Debug, Deserialize, Serialize)]
+///    which is how deployments configure the server. `__` separates nested keys:
+///    `MYSHELF_AUTH__ISSUER` sets `auth.issuer`.
+#[derive(Debug, Deserialize)]
 pub struct Config {
     /// `host:port` the HTTP server binds to.
+    #[serde(default = "Config::default_listen_address")]
     pub listen_address: String,
     /// Host names accepted in the HTTP `Host` header (DNS-rebinding protection).
     /// Behind a platform like Scaleway this must include the public hostname,
@@ -21,32 +25,88 @@ pub struct Config {
     /// `MYSHELF_ALLOWED_HOSTS='["my-app.functions.fnc.fr-par.scw.cloud"]'`.
     /// An empty list (`'[]'`) accepts any host: use it only behind a gateway
     /// that already routes by hostname (the Scaleway deployment does).
+    #[serde(default = "Config::default_allowed_hosts")]
     pub allowed_hosts: Vec<String>,
     /// Which logs to keep: a default level plus optional
     /// per-crate levels, e.g. `info` or `debug,rmcp=warn`.
+    #[serde(default = "Config::default_log_filter")]
     pub log_filter: String,
+    /// Login for the `/mcp` endpoint. Required: the server doesn't start
+    /// without it, so `/mcp` is never exposed unauthenticated by mistake.
+    pub auth: AuthConfig,
 }
 
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            listen_address: "127.0.0.1:3000".to_string(),
-            allowed_hosts: ["localhost", "127.0.0.1", "::1"].map(String::from).to_vec(),
-            log_filter: "info,rmcp=warn".to_string(),
-        }
+/// The `OAuth` / `OpenID Connect` provider users log in with (`WorkOS` `AuthKit`,
+/// Keycloak, Logto...). `MyShelf` only checks the access tokens it issues, so
+/// nothing here is specific to one provider.
+///
+/// `issuer` and `resource` are URLs but are kept as `String`: tokens must repeat
+/// them character for character, and `Url` rewrites what it parses (it turns
+/// `https://auth.example.com` into `https://auth.example.com/`).
+#[derive(Debug, Deserialize)]
+pub struct AuthConfig {
+    /// The provider's issuer URL, exactly as in its tokens' `iss` claim (and its
+    /// metadata's `issuer` field), e.g. `https://auth.example.com`.
+    pub issuer: String,
+    /// Where the provider publishes its public signing keys, as given in its
+    /// docs or in its metadata's `jwks_uri` field, e.g.
+    /// `https://<name>.authkit.app/oauth2/jwks` for `WorkOS` `AuthKit`.
+    pub jwks_uri: Url,
+    /// This server's public `/mcp` URL, e.g. `https://mcp.example.com/mcp`.
+    /// Tokens must name it in their `aud` claim, so that a token issued for
+    /// another app by the same provider is refused here.
+    pub resource: String,
+    /// Seconds after which the provider's signing keys are fetched again, so
+    /// that a key it removed (rotated out, revoked) stops being accepted.
+    #[serde(default = "AuthConfig::default_keys_max_age_secs")]
+    pub keys_max_age_secs: u64,
+    /// Minimum seconds between two fetches of the keys caused by tokens signed
+    /// with an unknown key (anyone can send such tokens).
+    #[serde(default = "AuthConfig::default_keys_min_refresh_interval_secs")]
+    pub keys_min_refresh_interval_secs: u64,
+    /// Timeout, in seconds, of each request to the provider.
+    #[serde(default = "AuthConfig::default_http_timeout_secs")]
+    pub http_timeout_secs: u64,
+}
+
+// These fill in whatever an `[auth]` section leaves out.
+impl AuthConfig {
+    fn default_keys_max_age_secs() -> u64 {
+        3600
+    }
+
+    fn default_keys_min_refresh_interval_secs() -> u64 {
+        30
+    }
+
+    fn default_http_timeout_secs() -> u64 {
+        5
     }
 }
 
 impl Config {
+    fn default_listen_address() -> String {
+        "127.0.0.1:3000".to_string()
+    }
+
+    fn default_allowed_hosts() -> Vec<String> {
+        ["localhost", "127.0.0.1", "::1"].map(String::from).to_vec()
+    }
+
+    fn default_log_filter() -> String {
+        "info,rmcp=warn".to_string()
+    }
+
     /// Loads the configuration from defaults, the TOML file and the environment.
     ///
     /// # Errors
-    /// Returns an error if the file is malformed or a value has the wrong type.
+    /// Returns an error if the file is malformed, a value has the wrong type,
+    /// or a required value (`auth`) is missing.
     pub fn load() -> Result<Self, Box<figment::Error>> {
         let path = std::env::var("MYSHELF_CONFIG").unwrap_or_else(|_| "myshelf.toml".to_string());
-        Figment::from(Serialized::defaults(Self::default()))
+        Figment::new()
             .merge(Toml::file(path))
-            .merge(Env::prefixed("MYSHELF_"))
+            .merge(Env::prefixed("MYSHELF_").split("__"))
             .extract()
             .map_err(Box::new)
     }

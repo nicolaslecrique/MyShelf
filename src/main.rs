@@ -1,39 +1,7 @@
-// BACKGROUND: MCP (Model Context Protocol) is a protocol that lets an AI client
-// (e.g. Claude) discover and call "tools" exposed by a server. This file is such
-// a server. It exposes one tool, `hello_world`, over HTTP at /mcp.
+// The `myshelf` program: loads the configuration, then serves the app built by
+// `lib.rs` until it is asked to stop.
 
-// `#![...]` (with the `!`) is an *inner attribute*: it applies to the whole file/crate.
-// `allow(...)` silences a lint (a compiler/clippy warning). This project sets clippy
-// `pedantic` to `deny` in Cargo.toml (warnings become errors), and the rmcp macros
-// below generate `async` code with no `.await` inside, which would trip this lint.
-// We can't edit generated code, so we silence the lint here.
-#![allow(clippy::unused_async_trait_impl)]
-
-// `Arc` = "atomically reference counted" pointer: lets several threads share
-// ownership of the same value. Needed below because the session manager is shared
-// between all incoming HTTP requests (handled concurrently on different threads).
-use std::sync::Arc;
-
-mod config;
-mod logging;
-mod my_shelf;
-
-use config::Config;
-use my_shelf::MyShelf;
-
-// `use` brings names into scope so we can write `tool` instead of `rmcp::tool`.
-// The braces group several imports from the same crate (library).
-use rmcp::transport::streamable_http_server::{
-    // Config for the HTTP transport (allowed hosts, keep-alive, etc.).
-    StreamableHttpServerConfig,
-    // The actual HTTP service that speaks MCP. Plugs into axum (the web framework).
-    StreamableHttpService,
-    // We run stateless: no sessions are created or stored. Each request is
-    // self-contained, so any instance can serve it (restarts, scale-to-zero and
-    // multiple instances on Scaleway are all fine). `NeverSessionManager` is the
-    // "no sessions" implementation.
-    session::never::NeverSessionManager,
-};
+use myshelf::config::Config;
 
 // `#[tokio::main]` turns `async fn main` into a normal `main` that starts the tokio
 // async runtime. Rust doesn't ship with one; `async` functions need a runtime to
@@ -44,43 +12,17 @@ use rmcp::transport::streamable_http_server::{
 // Result from main lets us use `?` below, and Rust prints the error to stderr and
 // exits with a non-zero code if it fails.
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let config = Config::load()?;
-    logging::init(&config)?;
+    let config = Config::load().map_err(|e| format!("config: {e}"))?;
+    myshelf::logging::init(&config)?;
     // The log field is named after the variable. (Computed first: coverage
     // reports expressions written inside `tracing` macros as missed even when
     // they run.)
     let version = env!("CARGO_PKG_VERSION");
     tracing::info!(version, "starting");
 
-    // Build the MCP-over-HTTP service. Arguments:
-    let mcp = StreamableHttpService::new(
-        // 1) A *factory closure* (`|| ...` is an anonymous function with no args).
-        //    It is called to create a handler for each new session. `Ok(MyShelf)`
-        //    wraps our unit struct in `Ok` because creation is allowed to fail.
-        || Ok(MyShelf),
-        // 2) The session manager, wrapped in `Arc` so it can be shared across threads.
-        //    Here: none (stateless).
-        Arc::new(NeverSessionManager::default()),
-        // 3) Transport settings:
-        //    - `legacy_session_mode(false)`: don't use the old session-based protocol.
-        //    - `allowed_hosts`: the default accepts localhost only, which would
-        //      reject every request once deployed behind a public hostname.
-        StreamableHttpServerConfig::default()
-            .with_legacy_session_mode(false)
-            .with_allowed_hosts(config.allowed_hosts.clone()),
-    );
+    let app = myshelf::app(&config)?;
 
-    // `axum::Router` maps URL paths to handlers. `nest_service("/mcp", mcp)` says:
-    // "every request whose path starts with /mcp is handled by the MCP service".
-    // This is why clients must connect to http://127.0.0.1:3000/mcp.
-    // `/health` is a liveness probe for the platform (e.g. Scaleway's health check).
-    // `.layer(...)` wraps every route with `log_request`.
-    let app = axum::Router::new()
-        .route("/health", axum::routing::get(|| async { "ok" }))
-        .nest_service("/mcp", mcp)
-        .layer(axum::middleware::from_fn(log_request));
-
-    // Open a TCP socket on port 3000 and start listening.
+    // Open a TCP socket and start listening.
     // - 127.0.0.1 = localhost only: other machines can't connect (safer for dev;
     //   use 0.0.0.0 to accept outside connections).
     // - `.await` pauses this function until the OS finishes the bind, without
@@ -98,8 +40,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(url, "listening");
 
     // Run the HTTP server: accept connections and route them through `app`.
-    // This future runs forever (until the process is killed or an error occurs).
-    // It is the last expression (no `;`), so its Result is returned from `main`.
+    // This future runs until the process is asked to stop or an error occurs.
     // `with_graceful_shutdown`: when the given future completes, stop accepting new
     // connections and let in-flight requests finish before returning.
     axum::serve(listener, app)
@@ -126,25 +67,4 @@ async fn shutdown_signal() {
         _ = tokio::signal::ctrl_c() => "SIGINT",
     };
     tracing::info!(signal, "shutting down, finishing in-flight requests");
-}
-
-/// Middleware: logs one line per HTTP request once its response is ready.
-///
-/// `next.run(request)` passes the request on to the route and gives back its
-/// response, so the code around it runs before and after every handler.
-async fn log_request(
-    request: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    let method = request.method().clone();
-    let path = request.uri().path().to_owned();
-    let started = std::time::Instant::now();
-    let response = next.run(request).await;
-    let status = response.status().as_u16();
-    // Time until the response headers are ready. For streamed MCP replies the
-    // body may still be in flight.
-    let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
-    // `%x` logs `x` with its `Display` (user-facing) format.
-    tracing::info!(%method, path, status, duration_ms, "request");
-    response
 }
