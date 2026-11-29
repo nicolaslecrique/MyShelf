@@ -191,13 +191,18 @@ impl Auth {
     }
 
     /// The public route clients use to discover how to log in.
-    fn routes(self: &Arc<Self>) -> Router {
-        Router::new()
-            .route(
-                self.metadata_url.path(),
-                axum::routing::get(protected_resource_metadata),
-            )
-            .with_state(Arc::clone(self))
+    fn routes(&self) -> Router {
+        // RFC 9728 protected resource metadata: tells clients which provider to
+        // log in with to call this server.
+        let metadata = serde_json::json!({
+            "resource": self.resource,
+            "authorization_servers": [self.issuer],
+            "bearer_methods_supported": ["header"],
+            "resource_name": self.resource_name,
+        });
+        // The document never changes, so it is served as is: a response can be
+        // used as a handler.
+        Router::new().route(self.metadata_url.path(), axum::routing::get(Json(metadata)))
     }
 
     /// Checks a token and returns who it was issued to.
@@ -326,15 +331,4 @@ async fn require_login(
         )
             .into_response(),
     }
-}
-
-/// RFC 9728 protected resource metadata: tells clients which provider to log
-/// in with to call this server.
-async fn protected_resource_metadata(State(auth): State<Arc<Auth>>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "resource": auth.resource,
-        "authorization_servers": [auth.issuer],
-        "bearer_methods_supported": ["header"],
-        "resource_name": auth.resource_name,
-    }))
 }
