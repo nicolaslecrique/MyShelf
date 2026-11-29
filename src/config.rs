@@ -3,6 +3,7 @@ use figment::{
     providers::{Env, Format, Toml},
 };
 use serde::Deserialize;
+use url::Url;
 
 /// Server configuration, loaded with figment from (lowest to highest priority):
 /// 1. built-in defaults (the `#[serde(default = ...)]` functions below, suited
@@ -38,6 +39,10 @@ pub struct Config {
 /// The `OAuth` / `OpenID Connect` provider users log in with (`WorkOS` `AuthKit`,
 /// Keycloak, Logto...). `MyShelf` only checks the access tokens it issues, so
 /// nothing here is specific to one provider.
+///
+/// `issuer` and `resource` are URLs but are kept as `String`: tokens must repeat
+/// them character for character, and `Url` rewrites what it parses (it turns
+/// `https://auth.example.com` into `https://auth.example.com/`).
 #[derive(Debug, Deserialize)]
 pub struct AuthConfig {
     /// The provider's issuer URL, exactly as in its tokens' `iss` claim (and its
@@ -46,7 +51,7 @@ pub struct AuthConfig {
     /// Where the provider publishes its public signing keys, as given in its
     /// docs or in its metadata's `jwks_uri` field, e.g.
     /// `https://<name>.authkit.app/oauth2/jwks` for `WorkOS` `AuthKit`.
-    pub jwks_uri: String,
+    pub jwks_uri: Url,
     /// This server's public `/mcp` URL, e.g. `https://mcp.example.com/mcp`.
     /// Tokens must name it in their `aud` claim, so that a token issued for
     /// another app by the same provider is refused here.

@@ -39,12 +39,12 @@ use jsonwebtoken::{
     Algorithm, AlgorithmFamily, DecodingKey, Validation,
     jwk::{Jwk, JwkSet},
 };
-use reqwest::Url;
 use rmcp::{
     ErrorData,
     handler::server::common::{AsRequestContext, FromContextPart},
 };
 use serde::{Deserialize, de::DeserializeOwned};
+use url::Url;
 
 /// Everything `Auth` needs, chosen by the app using it.
 #[derive(Clone, Debug)]
@@ -55,7 +55,7 @@ pub struct AuthSettings {
     /// Where the provider publishes its public signing keys (a JSON Web Key
     /// Set), as in its docs or its metadata's `jwks_uri` field, e.g.
     /// `https://auth.example.com/oauth2/jwks`.
-    pub jwks_uri: String,
+    pub jwks_uri: Url,
     /// The public URL of the protected endpoint, e.g. `https://api.example.com/mcp`.
     /// Tokens must name it in their `aud` claim, so that a token issued for
     /// another app by the same provider is refused.
@@ -132,7 +132,7 @@ struct KeyCache {
 /// Checks access tokens. Built once at startup and shared by all requests.
 pub struct Auth {
     issuer: String,
-    jwks_uri: String,
+    jwks_uri: Url,
     resource: String,
     resource_name: String,
     keys_max_age: Duration,
@@ -150,11 +150,10 @@ pub struct Auth {
 
 impl Auth {
     /// # Errors
-    /// Returns an error if `issuer`, `jwks_uri` or `resource` is not an absolute URL.
+    /// Returns an error if `issuer` or `resource` is not an absolute URL, or if
+    /// the HTTP client can't be built.
     pub fn new(settings: AuthSettings) -> Result<Self, Box<dyn std::error::Error>> {
         Url::parse(&settings.issuer).map_err(|e| format!("issuer {:?}: {e}", settings.issuer))?;
-        Url::parse(&settings.jwks_uri)
-            .map_err(|e| format!("jwks_uri {:?}: {e}", settings.jwks_uri))?;
         let resource = Url::parse(&settings.resource)
             .map_err(|e| format!("resource {:?}: {e}", settings.resource))?;
         // RFC 9728: the metadata of `https://host/mcp` is served at
@@ -276,12 +275,12 @@ impl Auth {
         }
     }
 
-    async fn get_json<T: DeserializeOwned>(&self, url: &str) -> Result<T, String> {
+    async fn get_json<T: DeserializeOwned>(&self, url: &Url) -> Result<T, String> {
         // An `async` block lets `?` stop at the first error; the error is then
         // turned into a message naming the URL.
         async {
             self.http
-                .get(url)
+                .get(url.clone())
                 .send()
                 .await?
                 .error_for_status()?
