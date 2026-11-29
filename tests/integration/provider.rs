@@ -1,6 +1,7 @@
 //! A fake identity provider, standing in for `WorkOS` `AuthKit`, Keycloak...: it
-//! publishes its metadata and signing keys over HTTP, like a real one, and signs
-//! the tokens tests send to the server.
+//! publishes its signing keys over HTTP, like a real one, and signs the tokens
+//! tests send to the server. It serves no metadata: only clients read that, and
+//! the tests sign tokens themselves instead of going through a login.
 //!
 //! It runs inside the test process like the server, which still fetches its
 //! keys over HTTP, exactly as in production.
@@ -42,25 +43,15 @@ impl FakeProvider {
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let issuer = format!("http://{addr}");
         let jwks_fetches = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&jwks_fetches);
-        // Only OpenID Connect's metadata location, like Keycloak: the server
-        // tries OAuth's location first, so this also exercises the fallback.
-        let app = axum::Router::new()
-            .route(
-                "/.well-known/openid-configuration",
-                axum::routing::get(move || async move {
-                    axum::Json(json!({ "issuer": issuer, "jwks_uri": format!("{issuer}/jwks") }))
-                }),
-            )
-            .route(
-                "/jwks",
-                axum::routing::get(move || async move {
-                    counter.fetch_add(1, Ordering::SeqCst);
-                    axum::Json(jwks)
-                }),
-            );
+        let app = axum::Router::new().route(
+            "/jwks",
+            axum::routing::get(move || async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                axum::Json(jwks)
+            }),
+        );
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self {
             addr,
@@ -71,6 +62,10 @@ impl FakeProvider {
 
     pub fn issuer(&self) -> String {
         format!("http://{}", self.addr)
+    }
+
+    pub fn jwks_uri(&self) -> String {
+        format!("http://{}/jwks", self.addr)
     }
 
     pub fn jwks_fetches(&self) -> usize {

@@ -22,7 +22,7 @@
 // 3. the client registers itself with the provider, has the user log in, gets
 //    a token, and calls the endpoint again with it.
 // So the provider's setup (registering clients, login page...) never touches
-// this code: only its issuer URL is given here.
+// this code: only its issuer URL and the URL of its keys are given here.
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -52,6 +52,10 @@ pub struct AuthSettings {
     /// The provider's issuer URL, exactly as in its tokens' `iss` claim (and its
     /// metadata's `issuer` field), e.g. `https://auth.example.com`.
     pub issuer: String,
+    /// Where the provider publishes its public signing keys (a JSON Web Key
+    /// Set), as in its docs or its metadata's `jwks_uri` field, e.g.
+    /// `https://auth.example.com/oauth2/jwks`.
+    pub jwks_uri: String,
     /// The public URL of the protected endpoint, e.g. `https://api.example.com/mcp`.
     /// Tokens must name it in their `aud` claim, so that a token issued for
     /// another app by the same provider is refused.
@@ -116,21 +120,11 @@ struct Claims {
     sub: String,
 }
 
-/// The fields we need from the provider's metadata document.
-#[derive(Deserialize)]
-struct ProviderMetadata {
-    issuer: String,
-    jwks_uri: String,
-}
-
 /// The provider's signing keys, fetched lazily (not at startup: a cold start
 /// must not wait on, or fail because of, the provider).
 #[derive(Default)]
 struct KeyCache {
-    /// Where to fetch the keys, discovered from the provider's metadata on
-    /// first use.
-    jwks_uri: Option<String>,
-    keys: Option<JwkSet>,
+    keys: Option<JwkSet>, // can be several keys because of rotation
     /// Last fetch attempt, successful or not.
     fetched_at: Option<Instant>,
 }
@@ -138,6 +132,7 @@ struct KeyCache {
 /// Checks access tokens. Built once at startup and shared by all requests.
 pub struct Auth {
     issuer: String,
+    jwks_uri: String,
     resource: String,
     resource_name: String,
     keys_max_age: Duration,
@@ -155,9 +150,11 @@ pub struct Auth {
 
 impl Auth {
     /// # Errors
-    /// Returns an error if `issuer` or `resource` is not an absolute URL.
+    /// Returns an error if `issuer`, `jwks_uri` or `resource` is not an absolute URL.
     pub fn new(settings: AuthSettings) -> Result<Self, Box<dyn std::error::Error>> {
         Url::parse(&settings.issuer).map_err(|e| format!("issuer {:?}: {e}", settings.issuer))?;
+        Url::parse(&settings.jwks_uri)
+            .map_err(|e| format!("jwks_uri {:?}: {e}", settings.jwks_uri))?;
         let resource = Url::parse(&settings.resource)
             .map_err(|e| format!("resource {:?}: {e}", settings.resource))?;
         // RFC 9728: the metadata of `https://host/mcp` is served at
@@ -169,6 +166,7 @@ impl Auth {
         let metadata_url = format!("{}{metadata_path}", resource.origin().ascii_serialization());
         Ok(Self {
             issuer: settings.issuer,
+            jwks_uri: settings.jwks_uri,
             resource: settings.resource,
             resource_name: settings.resource_name,
             keys_max_age: settings.keys_max_age,
@@ -263,7 +261,7 @@ impl Auth {
         };
         if refresh {
             cache.fetched_at = Some(Instant::now());
-            match self.fetch_keys(&mut cache.jwks_uri).await {
+            match self.get_json(&self.jwks_uri).await {
                 Ok(keys) => cache.keys = Some(keys),
                 // If we had keys, keep using them until the provider is back.
                 Err(error) => tracing::warn!(error, "could not fetch the provider's signing keys"),
@@ -276,43 +274,6 @@ impl Auth {
                 .cloned()
                 .ok_or_else(|| AuthError::Invalid(format!("unknown signing key {kid:?}"))),
         }
-    }
-
-    async fn fetch_keys(&self, jwks_uri: &mut Option<String>) -> Result<JwkSet, String> {
-        // Discovered once, then remembered.
-        let uri = match jwks_uri {
-            Some(uri) => uri.clone(),
-            None => jwks_uri.insert(self.discover_jwks_uri().await?).clone(),
-        };
-        self.get_json(&uri).await
-    }
-
-    /// Finds where the provider publishes its keys, from its metadata.
-    ///
-    /// Providers publish it at one or both of two places: OAuth's (RFC 8414,
-    /// e.g. `WorkOS` `AuthKit`) and `OpenID` Connect's (e.g. Keycloak). For an
-    /// issuer with a path, they differ in where `.well-known` goes.
-    async fn discover_jwks_uri(&self) -> Result<String, String> {
-        let issuer = Url::parse(&self.issuer).map_err(|e| e.to_string())?;
-        let origin = issuer.origin().ascii_serialization();
-        let path = issuer.path().trim_end_matches('/');
-        let mut errors = Vec::new();
-        for url in [
-            format!("{origin}/.well-known/oauth-authorization-server{path}"),
-            format!("{origin}{path}/.well-known/openid-configuration"),
-        ] {
-            match self.get_json::<ProviderMetadata>(&url).await {
-                // RFC 8414 requires this check: it stops a document served at
-                // the issuer's address from pointing at someone else's keys.
-                Ok(metadata) if metadata.issuer == self.issuer => return Ok(metadata.jwks_uri),
-                Ok(metadata) => errors.push(format!(
-                    "{url}: issuer is {:?}, expected {:?}",
-                    metadata.issuer, self.issuer
-                )),
-                Err(error) => errors.push(error),
-            }
-        }
-        Err(errors.join("; "))
     }
 
     async fn get_json<T: DeserializeOwned>(&self, url: &str) -> Result<T, String> {

@@ -33,6 +33,7 @@ jobs:
       TF_VAR_project_id: ${{ vars.SCW_PROJECT_ID }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
       TF_VAR_auth_issuer: ${{ vars.AUTH_ISSUER }}
+      TF_VAR_auth_jwks_uri: ${{ vars.AUTH_JWKS_URI }}
       TF_VAR_auth_resource: ${{ vars.AUTH_RESOURCE }}
       TF_IN_AUTOMATION: "true"
     steps:

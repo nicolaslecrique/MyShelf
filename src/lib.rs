@@ -71,6 +71,7 @@ fn auth_settings(config: &AuthConfig) -> AuthSettings {
     use std::time::Duration;
     AuthSettings {
         issuer: config.issuer.clone(),
+        jwks_uri: config.jwks_uri.clone(),
         resource: config.resource.clone(),
         resource_name: "MyShelf".to_string(),
         keys_max_age: Duration::from_secs(config.keys_max_age_secs),

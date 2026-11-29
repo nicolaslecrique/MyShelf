@@ -39,6 +39,7 @@ impl Server {
             .env("MYSHELF_LISTEN_ADDRESS", addr.to_string())
             // The provider is only contacted to check a token, never here.
             .env("MYSHELF_AUTH__ISSUER", "https://provider.invalid")
+            .env("MYSHELF_AUTH__JWKS_URI", "https://provider.invalid/jwks")
             .env("MYSHELF_AUTH__RESOURCE", format!("http://{addr}/mcp"))
             // Logs are collected by `stop`. A pipe is fine here: these tests
             // log a few lines, far below what fills one.
@@ -95,6 +96,7 @@ async fn server_does_not_start_without_auth_config() {
     let output = myshelf()
         // No `MYSHELF_AUTH__*` the developer may have set.
         .env_remove("MYSHELF_AUTH__ISSUER")
+        .env_remove("MYSHELF_AUTH__JWKS_URI")
         .env_remove("MYSHELF_AUTH__RESOURCE")
         .output()
         .await

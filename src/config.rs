@@ -43,6 +43,10 @@ pub struct AuthConfig {
     /// The provider's issuer URL, exactly as in its tokens' `iss` claim (and its
     /// metadata's `issuer` field), e.g. `https://auth.example.com`.
     pub issuer: String,
+    /// Where the provider publishes its public signing keys, as given in its
+    /// docs or in its metadata's `jwks_uri` field, e.g.
+    /// `https://<name>.authkit.app/oauth2/jwks` for `WorkOS` `AuthKit`.
+    pub jwks_uri: String,
     /// This server's public `/mcp` URL, e.g. `https://mcp.example.com/mcp`.
     /// Tokens must name it in their `aud` claim, so that a token issued for
     /// another app by the same provider is refused here.

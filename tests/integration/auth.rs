@@ -185,28 +185,11 @@ async fn unreachable_provider_is_a_temporary_error() {
         .local_addr()
         .unwrap();
     let issuer = format!("http://{closed}");
-    let server = TestServer::with_issuer(&issuer).await;
+    let server = TestServer::with_provider(&issuer, &format!("{issuer}/jwks")).await;
     // Any well-formed token: it is refused before its signature is checked.
     let provider = FakeProvider::start().await;
     let token = provider.sign(&json!({ "iss": issuer }));
 
     let response = post_mcp(&server, Some(&format!("Bearer {token}"))).await;
     assert_eq!(response.status(), 503, "{response:?}");
-}
-
-/// The provider's metadata must name the configured issuer exactly, else it
-/// can't be trusted for keys: here the config has an extra trailing `/`.
-#[tokio::test]
-async fn issuer_mismatch_with_provider_metadata_is_refused() {
-    let provider = FakeProvider::start().await;
-    let issuer = format!("{}/", provider.issuer());
-    let server = TestServer::with_issuer(&issuer).await;
-    let mut claims = provider.claims(&server.resource());
-    claims["iss"] = json!(issuer);
-
-    let response = post_mcp(&server, Some(&format!("Bearer {}", provider.sign(&claims)))).await;
-    assert_eq!(response.status(), 503, "{response:?}");
-    // The metadata was found (the provider serves it) but not trusted: the
-    // keys were never fetched.
-    assert_eq!(provider.jwks_fetches(), 0);
 }

@@ -23,7 +23,7 @@ Without the two files (e.g. in CI), pass the same values directly:
 `TF_VAR_project_id=... just tf init -backend-config=bucket=...`.
 
 `just deploy` prints `mcp_url`, the MCP endpoint. It needs login: set
-`auth_issuer` and `auth_resource` first, see [Login](#login).
+`auth_issuer`, `auth_jwks_uri` and `auth_resource` first, see [Login](#login).
 
 ### Deploy from GitHub Actions
 
@@ -34,8 +34,8 @@ ghcr.io before running `terraform apply`. Once, in Settings > Environments,
 create a `production` environment with:
 
 - secrets `SCW_ACCESS_KEY` and `SCW_SECRET_KEY`
-- variables `SCW_PROJECT_ID`, `TF_STATE_BUCKET`, `AUTH_ISSUER` and
-  `AUTH_RESOURCE` (see [Login](#login))
+- variables `SCW_PROJECT_ID`, `TF_STATE_BUCKET`, `AUTH_ISSUER`,
+  `AUTH_JWKS_URI` and `AUTH_RESOURCE` (see [Login](#login))
 - optionally, required reviewers, so every run waits for an approval
 
 ## Login
@@ -59,23 +59,25 @@ it:
   parameter the apps send (RFC 8707 resource indicators),
 - lets AI apps register themselves: Dynamic Client Registration and/or Client
   ID Metadata Documents, with Authorization Code + PKCE,
-- publishes its metadata, including `jwks_uri` (where its signing keys are),
-  at `<issuer>/.well-known/oauth-authorization-server` or
-  `<issuer>/.well-known/openid-configuration`.
+- publishes its metadata at `<issuer>/.well-known/oauth-authorization-server`
+  or `<issuer>/.well-known/openid-configuration`: AI apps read it to find where
+  to log in. Its `jwks_uri` field is where the signing keys are, which MyShelf
+  is configured with.
 
 Users are identified by their provider (issuer) and their id there (`sub`):
 switching provider, or changing the issuer URL, gives every user a new identity.
 Pick the final issuer URL (e.g. a custom domain) before having users.
 
 Configuration: `[auth]` in `myshelf.toml` (see `myshelf.example.toml`) or the
-`MYSHELF_AUTH__*` env vars; on Scaleway, the `auth_issuer` and `auth_resource`
-Terraform variables. The provider is only contacted when a token is checked,
+`MYSHELF_AUTH__*` env vars; on Scaleway, the `auth_issuer`, `auth_jwks_uri` and
+`auth_resource` Terraform variables. The provider is only contacted when a token is checked,
 so the server starts even with placeholder values.
 
 ### With WorkOS AuthKit
 
 1. Deploy once to get `mcp_url`, with placeholders, since it isn't known yet:
-   `auth_issuer = "https://auth.example.com"` and
+   `auth_issuer = "https://auth.example.com"`,
+   `auth_jwks_uri = "https://auth.example.com/oauth2/jwks"` and
    `auth_resource = "https://placeholder.example.com/mcp"`. `/mcp` refuses
    every token until step 3.
 2. In the WorkOS dashboard:
@@ -85,9 +87,10 @@ so the server starts even with placeholder values.
      it, tokens carry an environment-wide audience and MyShelf refuses them,
    - optionally set a custom auth domain (do it before having users, see
      above), and choose the sign-in methods.
-3. Set `auth_issuer` (your AuthKit domain, e.g. `https://<name>.authkit.app`)
-   and `auth_resource` (`mcp_url`) in `terraform.tfvars`, or as the
-   `AUTH_ISSUER` / `AUTH_RESOURCE` variables of the GitHub `production`
+3. Set `auth_issuer` (your AuthKit domain, e.g. `https://<name>.authkit.app`),
+   `auth_jwks_uri` (that domain + `/oauth2/jwks`) and `auth_resource`
+   (`mcp_url`) in `terraform.tfvars`, or as the `AUTH_ISSUER` /
+   `AUTH_JWKS_URI` / `AUTH_RESOURCE` variables of the GitHub `production`
    environment, then deploy again.
 4. Check: `curl -i -X POST <mcp_url>` answers 401 with a `WWW-Authenticate`
    header, and `<origin>/.well-known/oauth-protected-resource/mcp` names your

@@ -31,6 +31,16 @@ variable "auth_issuer" {
   }
 }
 
+variable "auth_jwks_uri" {
+  type        = string
+  description = "Where the provider publishes its public signing keys, as in its docs or its metadata's `jwks_uri` field (e.g. https://<name>.authkit.app/oauth2/jwks for WorkOS AuthKit)."
+
+  validation {
+    condition     = startswith(var.auth_jwks_uri, "https://")
+    error_message = "auth_jwks_uri must be an https:// URL."
+  }
+}
+
 variable "auth_resource" {
   type        = string
   description = "Public URL of /mcp (the `mcp_url` output, or your custom domain + /mcp), registered with the provider as the tokens' audience. Before the first deploy, when `mcp_url` is not known yet, any https:// URL (see README)."

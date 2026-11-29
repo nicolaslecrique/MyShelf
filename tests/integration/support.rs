@@ -27,11 +27,12 @@ pub struct TestServer {
 impl TestServer {
     /// Starts the server with login through `provider`.
     pub async fn start(provider: &FakeProvider) -> Self {
-        Self::with_issuer(&provider.issuer()).await
+        Self::with_provider(&provider.issuer(), &provider.jwks_uri()).await
     }
 
-    /// Starts the server with login through the provider at `issuer`.
-    pub async fn with_issuer(issuer: &str) -> Self {
+    /// Starts the server with login through the provider `issuer`, whose keys
+    /// are at `jwks_uri`.
+    pub async fn with_provider(issuer: &str, jwks_uri: &str) -> Self {
         // Port 0 = "any free port": tests run in parallel, and 3000 may be taken
         // by a server you're running in another terminal.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -40,7 +41,11 @@ impl TestServer {
         // get their built-in defaults, and a developer's local `myshelf.toml`
         // is never read.
         let config: Config = serde_json::from_value(json!({
-            "auth": { "issuer": issuer, "resource": format!("{base_url}/mcp") },
+            "auth": {
+                "issuer": issuer,
+                "jwks_uri": jwks_uri,
+                "resource": format!("{base_url}/mcp"),
+            },
         }))
         .unwrap();
         let app = myshelf::app(&config).unwrap();
