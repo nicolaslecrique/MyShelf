@@ -43,7 +43,7 @@ use rmcp::{
     ErrorData,
     handler::server::common::{AsRequestContext, FromContextPart},
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use url::Url;
 
 /// Everything `Auth` needs, chosen by the app using it.
@@ -71,7 +71,7 @@ pub struct AuthSettings {
     /// anyone can send such tokens, and each one must not cost a request to
     /// the provider.
     pub keys_min_refresh_interval: Duration,
-    /// Timeout of each request to the provider (metadata, keys).
+    /// Timeout of each request for the provider's keys.
     pub http_timeout: Duration,
 }
 
@@ -255,10 +255,14 @@ impl Auth {
         };
         if refresh {
             cache.fetched_at = Some(Instant::now());
-            match self.get_json(&self.jwks_uri).await {
+            match self.fetch_keys().await {
                 Ok(keys) => cache.keys = Some(keys),
                 // If we had keys, keep using them until the provider is back.
-                Err(error) => tracing::warn!(error, "could not fetch the provider's signing keys"),
+                Err(error) => tracing::warn!(
+                    %error,
+                    url = %self.jwks_uri,
+                    "could not fetch the provider's signing keys"
+                ),
             }
         }
         match &cache.keys {
@@ -270,20 +274,9 @@ impl Auth {
         }
     }
 
-    async fn get_json<T: DeserializeOwned>(&self, url: &Url) -> Result<T, String> {
-        // An `async` block lets `?` stop at the first error; the error is then
-        // turned into a message naming the URL.
-        async {
-            self.http
-                .get(url.clone())
-                .send()
-                .await?
-                .error_for_status()?
-                .json()
-                .await
-        }
-        .await
-        .map_err(|e: reqwest::Error| format!("{url}: {e}"))
+    async fn fetch_keys(&self) -> reqwest::Result<JwkSet> {
+        let request = self.http.get(self.jwks_uri.clone());
+        request.send().await?.error_for_status()?.json().await
     }
 
     /// A 401 telling the client where to find how to log in.
