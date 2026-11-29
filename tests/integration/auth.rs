@@ -73,20 +73,16 @@ async fn mcp_without_token_points_to_the_login_metadata() {
 async fn protected_resource_metadata_names_the_provider() {
     let provider = FakeProvider::start().await;
     let server = TestServer::start(&provider).await;
-    for path in [
-        "/.well-known/oauth-protected-resource/mcp",
-        "/.well-known/oauth-protected-resource",
-    ] {
-        let response = server.get(path).await;
-        assert_eq!(response.status(), 200, "{path}: {response:?}");
-        let metadata: Value = response.json().await.unwrap();
-        assert_eq!(metadata["resource"], server.resource(), "{path}");
-        assert_eq!(
-            metadata["authorization_servers"],
-            json!([provider.issuer()]),
-            "{path}"
-        );
-    }
+    let response = server
+        .get("/.well-known/oauth-protected-resource/mcp")
+        .await;
+    assert_eq!(response.status(), 200, "{response:?}");
+    let metadata: Value = response.json().await.unwrap();
+    assert_eq!(metadata["resource"], server.resource());
+    assert_eq!(
+        metadata["authorization_servers"],
+        json!([provider.issuer()])
+    );
 }
 
 /// Every kind of bad token gets a 401 `invalid_token`, so the client logs in again.

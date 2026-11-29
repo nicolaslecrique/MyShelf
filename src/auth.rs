@@ -137,11 +137,10 @@ pub struct Auth {
     resource_name: String,
     keys_max_age: Duration,
     keys_min_refresh_interval: Duration,
-    /// Path of our protected resource metadata, e.g.
-    /// `/.well-known/oauth-protected-resource/mcp`.
-    metadata_path: String,
-    /// Its full URL, sent to clients in 401 responses.
-    metadata_url: String,
+    /// URL of our protected resource metadata, sent to clients in 401
+    /// responses, e.g.
+    /// `https://api.example.com/.well-known/oauth-protected-resource/mcp`.
+    metadata_url: Url,
     http: reqwest::Client,
     /// `tokio::sync::Mutex` (not `std`'s) because it is held across `.await`
     /// while fetching. Requests wait for one fetch instead of each starting one.
@@ -158,11 +157,11 @@ impl Auth {
             .map_err(|e| format!("resource {:?}: {e}", settings.resource))?;
         // RFC 9728: the metadata of `https://host/mcp` is served at
         // `https://host/.well-known/oauth-protected-resource/mcp`.
-        let metadata_path = format!(
+        let mut metadata_url = resource.clone();
+        metadata_url.set_path(&format!(
             "/.well-known/oauth-protected-resource{}",
             resource.path().trim_end_matches('/')
-        );
-        let metadata_url = format!("{}{metadata_path}", resource.origin().ascii_serialization());
+        ));
         Ok(Self {
             issuer: settings.issuer,
             jwks_uri: settings.jwks_uri,
@@ -170,7 +169,6 @@ impl Auth {
             resource_name: settings.resource_name,
             keys_max_age: settings.keys_max_age,
             keys_min_refresh_interval: settings.keys_min_refresh_interval,
-            metadata_path,
             metadata_url,
             http: reqwest::Client::builder()
                 .timeout(settings.http_timeout)
@@ -179,7 +177,7 @@ impl Auth {
         })
     }
 
-    /// Puts every route of `router` behind login, and adds the public routes
+    /// Puts every route of `router` behind login, and adds the public route
     /// clients use to discover how to log in.
     pub fn protect(self, router: Router) -> Router {
         let auth = Arc::new(self);
@@ -190,23 +188,17 @@ impl Auth {
                 Arc::clone(&auth),
                 require_login,
             ))
-            // Added after the layer, so these stay reachable without a token.
+            // Added after the layer, so it stays reachable without a token.
             .merge(auth.routes())
     }
 
-    /// The public routes clients use to discover how to log in.
+    /// The public route clients use to discover how to log in.
     fn routes(self: &Arc<Self>) -> Router {
-        // Served at the RFC 9728 path and, for clients that only try that one,
-        // at the bare `/.well-known/oauth-protected-resource`.
-        let mut paths = vec!["/.well-known/oauth-protected-resource".to_string()];
-        if self.metadata_path != paths[0] {
-            paths.push(self.metadata_path.clone());
-        }
-        paths
-            .into_iter()
-            .fold(Router::new(), |router, path| {
-                router.route(&path, axum::routing::get(protected_resource_metadata))
-            })
+        Router::new()
+            .route(
+                self.metadata_url.path(),
+                axum::routing::get(protected_resource_metadata),
+            )
             .with_state(Arc::clone(self))
     }
 
