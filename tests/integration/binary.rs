@@ -1,6 +1,6 @@
 //! Tests of what only the `myshelf` program does, so they run the compiled
-//! binary: refusing to start without login configured, JSON logs on stdout,
-//! and stopping cleanly on a signal. Everything else is tested in the test
+//! binary: refusing to start without login configured or without its
+//! database, JSON logs on stdout, and stopping cleanly on a signal. Everything else is tested in the test
 //! process (see `support.rs`), which is simpler and faster.
 
 use std::process::{Output, Stdio};
@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tokio::process::{Child, Command};
+
+use crate::database::TestDatabase;
 
 /// The binary, with no config file, so that a developer's local `myshelf.toml`
 /// (e.g. `log_filter = "trace"`) can't change the tests' behaviour.
@@ -20,27 +22,43 @@ fn myshelf() -> Command {
     command
 }
 
+/// A free local address: bind port 0 (the OS picks a free port), then release
+/// it. Nothing listens there until someone binds it again.
+fn free_address() -> std::net::SocketAddr {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+}
+
+/// The binary, configured with every required setting. The provider is only
+/// contacted to check a token, which these tests never send.
+fn configured_myshelf(addr: std::net::SocketAddr, database_url: &str) -> Command {
+    let mut command = myshelf();
+    command
+        .env("MYSHELF_LISTEN_ADDRESS", addr.to_string())
+        .env("MYSHELF_AUTH__ISSUER", "https://provider.invalid")
+        .env("MYSHELF_AUTH__JWKS_URI", "https://provider.invalid/jwks")
+        .env("MYSHELF_AUTH__RESOURCE", format!("http://{addr}/mcp"))
+        .env("MYSHELF_DATABASE__URL", database_url);
+    command
+}
+
 /// A running server process.
 struct Server {
     child: Child,
     addr: std::net::SocketAddr,
+    /// Kept until the server is stopped.
+    _database: TestDatabase,
 }
 
 impl Server {
     /// Starts the server on a free port and waits until it accepts connections.
     async fn start() -> Self {
-        // Ask the OS for a free port (binding to port 0), then release it for
-        // the server: it must be told its port before it starts.
-        let addr = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
-        let child = myshelf()
-            .env("MYSHELF_LISTEN_ADDRESS", addr.to_string())
-            // The provider is only contacted to check a token, never here.
-            .env("MYSHELF_AUTH__ISSUER", "https://provider.invalid")
-            .env("MYSHELF_AUTH__JWKS_URI", "https://provider.invalid/jwks")
-            .env("MYSHELF_AUTH__RESOURCE", format!("http://{addr}/mcp"))
+        let database = TestDatabase::create().await;
+        // The server must be told its port before it starts.
+        let addr = free_address();
+        let child = configured_myshelf(addr, database.url())
             // Logs are collected by `stop`. A pipe is fine here: these tests
             // log a few lines, far below what fills one.
             .stdout(Stdio::piped())
@@ -53,7 +71,11 @@ impl Server {
         // poll for up to 10 s.
         for _ in 0..100 {
             if tokio::net::TcpStream::connect(addr).await.is_ok() {
-                return Self { child, addr };
+                return Self {
+                    child,
+                    addr,
+                    _database: database,
+                };
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -104,6 +126,25 @@ async fn server_does_not_start_without_auth_config() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "stderr: {stderr}");
     assert!(stderr.contains("missing field `auth`"), "stderr: {stderr}");
+}
+
+/// A server that can't reach its database doesn't start (and its platform
+/// reports it), rather than failing every request.
+#[tokio::test]
+async fn server_does_not_start_without_its_database() {
+    let nothing_there = free_address();
+    let output = configured_myshelf(
+        free_address(),
+        &format!("postgres://myshelf:myshelf@{nothing_there}/myshelf"),
+    )
+    // Gives up after 1 s instead of the default 30.
+    .env("MYSHELF_DATABASE__ACQUIRE_TIMEOUT_SECS", "1")
+    .output()
+    .await
+    .expect("failed to run server");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "stderr: {stderr}");
+    assert!(stderr.contains("database:"), "stderr: {stderr}");
 }
 
 /// SIGTERM (what the platform sends) stops the server cleanly, and the logs

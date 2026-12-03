@@ -33,6 +33,62 @@ provider "scaleway" {
   region     = var.region
 }
 
+# The database: a Serverless SQL Database, Scaleway's cheapest PostgreSQL. With
+# min_cpu = 0 it scales to zero when idle, and is then billed for its storage
+# only. Waking up takes a few seconds (see acquire_timeout_secs in
+# myshelf.example.toml).
+resource "scaleway_sdb_sql_database" "main" {
+  name    = "myshelf"
+  version = "18" # as compose.yaml and the tests. Changing it RECREATES the database (data lost).
+  min_cpu = 0
+  max_cpu = 1 # caps the cost, like the container's max_scale
+}
+
+# Serverless SQL Databases have no PostgreSQL users: the app logs in as an IAM
+# application, with one of its API keys as password. IAM lives in the
+# organization, found here from the project (no extra variable to set).
+data "scaleway_account_project" "main" {
+  project_id = var.project_id
+}
+
+resource "scaleway_iam_application" "database" {
+  name            = "myshelf-database"
+  description     = "The MyShelf container, logging in to its database."
+  organization_id = data.scaleway_account_project.main.organization_id
+}
+
+resource "scaleway_iam_policy" "database" {
+  name            = "myshelf-database"
+  description     = "Lets the MyShelf container read and write its database."
+  organization_id = data.scaleway_account_project.main.organization_id
+  application_id  = scaleway_iam_application.database.id
+  rule {
+    project_ids          = [var.project_id]
+    permission_set_names = ["ServerlessSQLDatabaseReadWrite"]
+  }
+}
+
+resource "scaleway_iam_api_key" "database" {
+  application_id = scaleway_iam_application.database.id
+  description    = "Password of the MyShelf container for its database."
+}
+
+locals {
+  # The endpoint is `postgres://<host>:5432/<db>?sslmode=require`: credentials
+  # are added, and `require` (encrypted, but the server isn't checked) becomes
+  # `verify-full`: the server's Let's Encrypt certificate is checked, which sqlx
+  # does with its built-in root certificates.
+  database_url = replace(
+    replace(scaleway_sdb_sql_database.main.endpoint, "postgres://", format(
+      "postgres://%s:%s@",
+      scaleway_iam_application.database.id,
+      scaleway_iam_api_key.database.secret_key,
+    )),
+    "sslmode=require",
+    "sslmode=verify-full",
+  )
+}
+
 resource "scaleway_container_namespace" "main" {
   name = "myshelf"
 }
@@ -58,6 +114,11 @@ resource "scaleway_container" "main" {
     MYSHELF_AUTH__ISSUER   = var.auth_issuer
     MYSHELF_AUTH__JWKS_URI = var.auth_jwks_uri
     MYSHELF_AUTH__RESOURCE = var.auth_resource
+  }
+
+  # Encrypted by Scaleway, and hidden from the console and the API.
+  secret_environment_variables = {
+    MYSHELF_DATABASE__URL = local.database_url
   }
 
   liveness_probe {

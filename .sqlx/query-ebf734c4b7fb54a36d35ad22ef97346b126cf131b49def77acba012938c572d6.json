@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO user_identities (user_id, issuer, subject) VALUES ($1, $2, $3)\n             ON CONFLICT ON CONSTRAINT uq_issuer_subject DO UPDATE SET subject = EXCLUDED.subject\n             RETURNING user_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "user_identities",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ebf734c4b7fb54a36d35ad22ef97346b126cf131b49def77acba012938c572d6"
+}

@@ -1,0 +1,26 @@
+# Local development database (`just db`). The tests don't use it: they have
+# their own PostgreSQL container (see tests/integration/database.rs).
+#
+# PostgreSQL 18, like the Scaleway deployment (infra/scaleway/main.tf) and the
+# tests (tests/integration/database.rs): change them together.
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: myshelf
+      POSTGRES_PASSWORD: myshelf
+      POSTGRES_DB: myshelf
+    # Local only: not reachable from other machines.
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # PostgreSQL 18 images keep their data under /var/lib/postgresql/18/.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "myshelf", "-d", "myshelf"]
+      interval: 1s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres-data:

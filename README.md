@@ -1,10 +1,31 @@
 # MyShelf
+
+## Run locally
+
+Needs Rust, Docker and `scripts/setup-dev.sh` (once).
+
+```sh
+cp myshelf.example.toml myshelf.toml   # once; works as is for a local run
+just db                                # starts PostgreSQL (compose.yaml)
+just run                               # MCP server on http://127.0.0.1:3000/mcp
+```
+
+`just` runs the quick checks (format, lint, tests), `just full-check` everything
+CI runs. The tests need Docker running, not `just db`: they share a PostgreSQL
+container of their own, `myshelf-tests-postgres-18`, in which each test gets
+an empty database. The first run creates the container (testcontainers), and
+later runs reuse it, so it stays running: `docker rm -f
+myshelf-tests-postgres-18` removes it (the next run creates it again).
+
 ## Deploy your own (Scaleway Serverless Containers)
 
 CI publishes a public image to `ghcr.io/nicolaslecrique/myshelf`, tagged with
 the commit sha, on every green push to `main`. Deploying needs only Terraform
 (or OpenTofu) 1.10+, `just`, and a Scaleway API key
-(`export SCW_ACCESS_KEY=... SCW_SECRET_KEY=...`).
+(`export SCW_ACCESS_KEY=... SCW_SECRET_KEY=...`). Besides the container, the
+deployment creates the database and an IAM application for the container to
+log in to it (see [Database](#database)), so the key needs IAM rights too
+(e.g. `IAMManager` on the organization, next to the project's rights).
 
 Terraform state is kept in a Scaleway Object Storage bucket, not on your
 machine, so any checkout (or CI job) with the key deploys against the same
@@ -100,6 +121,42 @@ Then add `mcp_url` as a custom connector (or app) in Claude, ChatGPT, Le Chat
 or Gemini, on the web or desktop app: it asks the user to log in once, then
 works on the mobile apps too.
 
+## Database
+
+PostgreSQL 18 (its `uuidv7()` generates the ids), through
+[sqlx](https://github.com/launchbadge/sqlx). Everywhere the same major version:
+`compose.yaml` (local), the tests, CI and the Scaleway deployment.
+
+- **Schema**: `migrations/`, applied at startup by the server itself (they are
+  embedded in the binary), so a deployment brings its own schema. Add one with
+  `sqlx migrate add <name>`; never edit an applied one.
+- **Queries** are checked at compile time against the schema, using the query
+  descriptions committed in `.sqlx/`: building never needs a database. After
+  changing a query or a migration, run `just sqlx-prepare` (migrates the local
+  database, then regenerates `.sqlx/`) and commit the result. CI fails if
+  `.sqlx/` is out of date.
+- **Tables**: `users` (a MyShelf account) and `user_identities` (the provider
+  accounts that log in as a user, unique by issuer and `sub`). A user is
+  created by their first tool call, not at login: MyShelf never sees logins,
+  only tokens.
+- **Configuration**: `[database]` in `myshelf.toml` or `MYSHELF_DATABASE__URL`
+  (see `myshelf.example.toml`). The server doesn't start if it can't reach
+  the database.
+
+On Scaleway it is a **Serverless SQL Database**, the cheapest option: it scales
+to zero when idle and is then billed for storage only (Managed Databases bill
+an always-on instance). Waking up adds a few seconds to the first request. To
+keep it asleep, `/health` (the container's liveness probe) doesn't touch it.
+It differs from plain PostgreSQL in a few ways (Scaleway's "known differences"
+page), notably `pg_advisory_lock`, which sqlx uses to keep two servers from
+migrating at once, is not guaranteed: harmless while the container runs one
+instance (`max_scale = 1`), to revisit before raising it.
+
+The container logs in as an IAM application, with an API key as password and
+read/write access to the project's Serverless SQL Databases; Terraform creates
+both and passes the connection URL as a secret environment variable. Like the
+key itself, it is stored in the Terraform state (in your state bucket).
+
 ## Logs
 
 The server logs to stdout, one JSON object per line: one at startup, one per
@@ -119,8 +176,10 @@ Cockpit's Grafana (Explore), adding `| json` to filter on fields, e.g.
 | `src/main.rs` | The program: loads the config, listens, graceful shutdown |
 | `src/config.rs` | Configuration (defaults, `myshelf.toml`, `MYSHELF_*` env vars) |
 | `src/auth.rs` | Checks OAuth access tokens and serves the protected resource metadata |
+| `src/db.rs` | The database: the only module that writes SQL |
 | `src/my_shelf.rs` | The MCP tools |
 | `src/logging.rs` | JSON logs to stdout |
+| `migrations/` | The database schema, applied at startup |
 
 **Rule: `auth.rs` does not depend on the rest of the app.** It never imports
 from `crate::` (no `Config`, no `MyShelf`) and has no built-in values (URLs,
