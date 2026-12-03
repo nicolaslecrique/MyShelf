@@ -7,14 +7,16 @@ use url::Url;
 
 /// Server configuration, loaded with figment from (lowest to highest priority):
 /// 1. built-in defaults (the `#[serde(default = ...)]` functions below, suited
-///    to local dev); `auth` has none and must be set,
+///    to local dev); `auth` and `database` have none and must be set,
 /// 2. the optional TOML file `myshelf.toml` for local overrides (git-ignored,
 ///    see `myshelf.example.toml`; path overridable with `MYSHELF_CONFIG`;
 ///    a missing file is fine),
 /// 3. environment variables prefixed `MYSHELF_` (e.g. `MYSHELF_LISTEN_ADDRESS`),
 ///    which is how deployments configure the server. `__` separates nested keys:
 ///    `MYSHELF_AUTH__ISSUER` sets `auth.issuer`.
-#[derive(Debug, Deserialize)]
+///
+/// No `Debug`: it would print the database password (in `database.url`).
+#[derive(Deserialize)]
 pub struct Config {
     /// `host:port` the HTTP server binds to.
     #[serde(default = "Config::default_listen_address")]
@@ -34,6 +36,36 @@ pub struct Config {
     /// Login for the `/mcp` endpoint. Required: the server doesn't start
     /// without it, so `/mcp` is never exposed unauthenticated by mistake.
     pub auth: AuthConfig,
+    /// The PostgreSQL database. Required, like `auth` (and declared after it,
+    /// so that a config missing both reports `auth` first).
+    pub database: DatabaseConfig,
+}
+
+/// The PostgreSQL database `MyShelf` stores its data in.
+#[derive(Deserialize)]
+pub struct DatabaseConfig {
+    /// Connection URL, `postgres://user:password@host:port/dbname`, with
+    /// `?sslmode=verify-full` for a database outside the machine. A secret: it
+    /// holds the password.
+    pub url: String,
+    /// Maximum number of open connections. A Serverless SQL Database caps
+    /// connections by its size, and each instance of the app opens its own.
+    #[serde(default = "DatabaseConfig::default_max_connections")]
+    pub max_connections: u32,
+    /// Seconds a request waits for a connection before failing. It includes
+    /// waking up an idle Serverless SQL Database, which takes a few seconds.
+    #[serde(default = "DatabaseConfig::default_acquire_timeout_secs")]
+    pub acquire_timeout_secs: u64,
+}
+
+impl DatabaseConfig {
+    fn default_max_connections() -> u32 {
+        5
+    }
+
+    fn default_acquire_timeout_secs() -> u64 {
+        30
+    }
 }
 
 /// The `OAuth` / `OpenID Connect` provider users log in with (`WorkOS` `AuthKit`,
@@ -94,14 +126,14 @@ impl Config {
     }
 
     fn default_log_filter() -> String {
-        "info,rmcp=warn".to_string()
+        "info,rmcp=warn,sqlx=warn".to_string()
     }
 
     /// Loads the configuration from defaults, the TOML file and the environment.
     ///
     /// # Errors
     /// Returns an error if the file is malformed, a value has the wrong type,
-    /// or a required value (`auth`) is missing.
+    /// or a required value (`auth`, `database`) is missing.
     pub fn load() -> Result<Self, Box<figment::Error>> {
         let path = std::env::var("MYSHELF_CONFIG").unwrap_or_else(|_| "myshelf.toml".to_string());
         Figment::new()

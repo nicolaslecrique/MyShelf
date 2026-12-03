@@ -1,4 +1,5 @@
-//! [`TestServer`]: the app served on a free port, and MCP clients connected to it.
+//! [`TestServer`]: the app served on a free port, with its own database
+//! ([`TestDatabase`]), and MCP clients connected to it.
 
 use crate::provider::FakeProvider;
 use myshelf::config::Config;
@@ -14,6 +15,8 @@ use rmcp::{
 };
 use serde_json::json;
 
+use crate::database::TestDatabase;
+
 /// The client handle returned by [`TestServer::connect`].
 pub type Client = RunningService<RoleClient, ()>;
 
@@ -22,6 +25,7 @@ pub type Client = RunningService<RoleClient, ()>;
 pub struct TestServer {
     /// e.g. `http://127.0.0.1:41234`
     base_url: String,
+    database: TestDatabase,
 }
 
 impl TestServer {
@@ -33,6 +37,7 @@ impl TestServer {
     /// Starts the server with login through the provider `issuer`, whose keys
     /// are at `jwks_uri`.
     pub async fn with_provider(issuer: &str, jwks_uri: &str) -> Self {
+        let database = TestDatabase::create().await;
         // Port 0 = "any free port": tests run in parallel, and 3000 may be taken
         // by a server you're running in another terminal.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -46,13 +51,23 @@ impl TestServer {
                 "jwks_uri": jwks_uri,
                 "resource": format!("{base_url}/mcp"),
             },
+            "database": {
+                "url": database.url(),
+                // Not 30 s: a test of a database outage may wait this long.
+                "acquire_timeout_secs": 2,
+            },
         }))
         .unwrap();
-        let app = myshelf::app(&config).unwrap();
+        let app = myshelf::app(&config).await.unwrap();
         // The socket is already listening, so requests sent before this task
         // runs just wait: no need to poll until the server is ready.
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        Self { base_url }
+        Self { base_url, database }
+    }
+
+    /// The server's database.
+    pub fn database(&self) -> &TestDatabase {
+        &self.database
     }
 
     /// The full URL of `path`, e.g. `url("/health")`.
@@ -72,7 +87,12 @@ impl TestServer {
 
     /// Connects an MCP client to `/mcp`, logged in as `provider`'s test user.
     pub async fn connect(&self, provider: &FakeProvider) -> Client {
-        let token = provider.sign(&provider.claims(&self.resource()));
+        self.connect_as(provider, crate::provider::SUBJECT).await
+    }
+
+    /// Connects an MCP client to `/mcp`, logged in as `subject` at `provider`.
+    pub async fn connect_as(&self, provider: &FakeProvider, subject: &str) -> Client {
+        let token = provider.sign(&provider.claims_as(&self.resource(), subject));
         // The token is sent as a bearer token with every request.
         let config =
             StreamableHttpClientTransportConfig::with_uri(self.resource()).auth_header(token);

@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let version = env!("CARGO_PKG_VERSION");
     tracing::info!(version, "starting");
 
-    let app = myshelf::app(&config)?;
+    let app = myshelf::app(&config).await?;
 
     // Open a TCP socket and start listening.
     // - 127.0.0.1 = localhost only: other machines can't connect (safer for dev;
