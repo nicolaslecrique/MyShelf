@@ -51,30 +51,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@just
       - uses: taiki-e/install-action@cargo-llvm-cov
+      # Starts PostgreSQL first (`just db`, compose.yaml), as locally.
       - run: just coverage
 
   # .sqlx/ (the query descriptions sqlx's macros compile against, see
   # `src/db.rs`) must match the queries and migrations: it is regenerated
-  # against a real database and compared. The other jobs compile against it
-  # without a database; the tests start their own (testcontainers).
+  # against a real database (`just db`, as locally) and compared. The other
+  # jobs compile against it without a database.
   sqlx:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18-alpine # as compose.yaml
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        # The steps start once the container is healthy: without a health check,
-        # they could run before PostgreSQL accepts connections. Checked every
-        # second (default: 30s), so with more retries (default: 3).
-        # Over TCP (-h): on first start the image runs a temporary server,
-        # reachable only through its socket, which must not count as ready.
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1"
-          --health-interval 1s
-          --health-retries 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -83,7 +68,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: sqlx-cli@0.9.1
-      - run: just sqlx-check postgres://postgres:postgres@localhost:5432/postgres
+      - run: just sqlx-check
 
   deny:
     runs-on: ubuntu-latest

@@ -1,15 +1,17 @@
 //! Tests of what only the `myshelf` program does, so they run the compiled
 //! binary: refusing to start without login configured or without its
-//! database, JSON logs on stdout, and stopping cleanly on a signal. Everything else is tested in the test
-//! process (see `support.rs`), which is simpler and faster.
+//! database, JSON logs on stdout, and stopping cleanly on a signal. Everything
+//! else is tested in the test process (see `support.rs`), which is simpler and
+//! faster.
 
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
 use serde_json::Value;
+use sqlx::PgPool;
 use tokio::process::{Child, Command};
 
-use crate::database::TestDatabase;
+use crate::support::database_url;
 
 /// The binary, with no config file, so that a developer's local `myshelf.toml`
 /// (e.g. `log_filter = "trace"`) can't change the tests' behaviour.
@@ -48,17 +50,15 @@ fn configured_myshelf(addr: std::net::SocketAddr, database_url: &str) -> Command
 struct Server {
     child: Child,
     addr: std::net::SocketAddr,
-    /// Kept until the server is stopped.
-    _database: TestDatabase,
 }
 
 impl Server {
-    /// Starts the server on a free port and waits until it accepts connections.
-    async fn start() -> Self {
-        let database = TestDatabase::create().await;
+    /// Starts the server on a free port, storing in `db`, and waits until it
+    /// accepts connections.
+    async fn start(db: &PgPool) -> Self {
         // The server must be told its port before it starts.
         let addr = free_address();
-        let child = configured_myshelf(addr, database.url())
+        let child = configured_myshelf(addr, &database_url(db))
             // Logs are collected by `stop`. A pipe is fine here: these tests
             // log a few lines, far below what fills one.
             .stdout(Stdio::piped())
@@ -71,11 +71,7 @@ impl Server {
         // poll for up to 10 s.
         for _ in 0..100 {
             if tokio::net::TcpStream::connect(addr).await.is_ok() {
-                return Self {
-                    child,
-                    addr,
-                    _database: database,
-                };
+                return Self { child, addr };
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -149,9 +145,9 @@ async fn server_does_not_start_without_its_database() {
 
 /// SIGTERM (what the platform sends) stops the server cleanly, and the logs
 /// are JSON lines covering startup, each request and shutdown.
-#[tokio::test]
-async fn json_logs_cover_startup_requests_and_shutdown() {
-    let server = Server::start().await;
+#[sqlx::test(migrations = false)]
+async fn json_logs_cover_startup_requests_and_shutdown(db: PgPool) {
+    let server = Server::start(&db).await;
     reqwest::get(format!("http://{}/health", server.addr))
         .await
         .unwrap();

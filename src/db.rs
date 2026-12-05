@@ -31,6 +31,10 @@ impl Db {
         let pool = PgPoolOptions::new()
             .max_connections(config.max_connections)
             .acquire_timeout(Duration::from_secs(config.acquire_timeout_secs))
+            // Close idle connections after 1 min (sqlx's default: 10): Scaleway
+            // doesn't say whether an open connection keeps a Serverless SQL
+            // Database from scaling to zero. Reconnecting costs little.
+            .idle_timeout(Duration::from_mins(1))
             .connect(&config.url)
             .await?;
         sqlx::migrate!().run(&pool).await?;
@@ -66,7 +70,7 @@ impl Db {
             .await?;
         let user_id = sqlx::query_scalar!(
             "INSERT INTO user_identities (user_id, issuer, subject) VALUES ($1, $2, $3)
-             ON CONFLICT ON CONSTRAINT uq_issuer_subject DO UPDATE SET subject = EXCLUDED.subject
+             ON CONFLICT (issuer, subject) DO UPDATE SET subject = EXCLUDED.subject
              RETURNING user_id",
             new_user_id,
             issuer,

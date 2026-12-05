@@ -39,7 +39,7 @@ provider "scaleway" {
 # myshelf.example.toml).
 resource "scaleway_sdb_sql_database" "main" {
   name    = "myshelf"
-  version = "18" # as compose.yaml and the tests. Changing it RECREATES the database (data lost).
+  version = "18" # as compose.yaml (local, tests, CI). Changing it RECREATES the database (data lost).
   min_cpu = 0
   max_cpu = 1 # caps the cost, like the container's max_scale
 }
@@ -128,5 +128,18 @@ resource "scaleway_container" "main" {
     failure_threshold = 3
     interval          = "30s"
     timeout           = "5s"
+  }
+
+  lifecycle {
+    # `local.database_url` is built with `replace()`, which silently does
+    # nothing if Scaleway changes its endpoint format: the container would get
+    # a URL without credentials, or without the server check. Fail instead.
+    precondition {
+      condition = (
+        startswith(local.database_url, "postgres://${scaleway_iam_application.database.id}:")
+        && strcontains(local.database_url, "sslmode=verify-full")
+      )
+      error_message = "The database URL lacks credentials or sslmode=verify-full: the format of scaleway_sdb_sql_database's endpoint changed, update local.database_url."
+    }
   }
 }

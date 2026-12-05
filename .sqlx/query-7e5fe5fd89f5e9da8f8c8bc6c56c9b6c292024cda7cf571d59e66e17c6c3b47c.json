@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO user_identities (user_id, issuer, subject) VALUES ($1, $2, $3)\n             ON CONFLICT ON CONSTRAINT uq_issuer_subject DO UPDATE SET subject = EXCLUDED.subject\n             RETURNING user_id",
+  "query": "INSERT INTO user_identities (user_id, issuer, subject) VALUES ($1, $2, $3)\n             ON CONFLICT (issuer, subject) DO UPDATE SET subject = EXCLUDED.subject\n             RETURNING user_id",
   "describe": {
     "columns": [
       {
@@ -26,5 +26,5 @@
       false
     ]
   },
-  "hash": "ebf734c4b7fb54a36d35ad22ef97346b126cf131b49def77acba012938c572d6"
+  "hash": "7e5fe5fd89f5e9da8f8c8bc6c56c9b6c292024cda7cf571d59e66e17c6c3b47c"
 }

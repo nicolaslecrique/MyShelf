@@ -39,14 +39,6 @@ pedantic = { level = "deny", priority = -1 }
 # Tests sign tokens with a PEM key (tests/fixtures/test_signing_key.pem).
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 rmcp = { version = "3.10.0", features = ["client", "transport-streamable-http-client-reqwest"] }
-# The tests' PostgreSQL, in Docker. aws-lc-rs: as above, not ring.
-testcontainers-modules = { version = "0.15.0", default-features = false, features = ["postgres", "aws-lc-rs"] }
-# Not used directly: only turns on `reusable-containers` in the version
-# testcontainers-modules uses (keep them in step), so that the tests' PostgreSQL
-# container is kept and reused across runs (see tests/integration/database.rs).
-testcontainers = { version = "0.27.3", default-features = false, features = ["aws-lc-rs", "reusable-containers"] }
-# Random names for the tests' databases.
-uuid = { version = "1.29.3", features = ["v4"] }
 
 # No fat LTO / codegen-units = 1: they made the final (never cached) step of the
 # Docker build ~6x slower (36s vs 6s locally) for a ~15% smaller binary.

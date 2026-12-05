@@ -5,15 +5,19 @@
 # `cargo sqlx prepare` (below) overrides this to regenerate them.
 export SQLX_OFFLINE := "true"
 
-# The local database started by `just db` (compose.yaml, myshelf.toml).
-local_db := "postgres://myshelf:myshelf@127.0.0.1:5432/myshelf"
+# The local PostgreSQL server started by `just db` (compose.yaml), without a
+# database name.
+local_server := "postgres://myshelf:myshelf@127.0.0.1:5432"
+
+# Where the tests' `#[sqlx::test]` creates a database for each test: the
+# server above, through its `postgres` database (not the dev one, `myshelf`).
+test_server := local_server + "/postgres"
 
 # Dev loop: quick checks, cheapest first, fail fast.
 check: fmt clippy test
 
 # Before committing: everything CI runs (its jobs call these same recipes).
-# `sqlx-check` uses the local database, which `db` starts and leaves running.
-full-check: fmt clippy coverage db sqlx-check deny
+full-check: fmt clippy coverage sqlx-check deny
 
 fmt:
     cargo fmt --all -- --check
@@ -21,15 +25,15 @@ fmt:
 clippy:
     cargo clippy --all-targets --all-features --locked -- -D warnings
 
-test:
-    cargo test --all-features --locked
+test: db
+    DATABASE_URL={{test_server}} cargo test --all-features --locked
 
 # Runs the tests under coverage (needs cargo-llvm-cov) and fails if line coverage
 # drops below 95%. Stable Rust can't exclude code from coverage, so it's a floor.
 # Slower than `test`: cargo-llvm-cov rebuilds the crate from scratch on every
 # run, so stale artifacts can't skew the number.
-coverage:
-    cargo llvm-cov --all-features --locked --show-missing-lines --fail-under-lines 95
+coverage: db
+    DATABASE_URL={{test_server}} cargo llvm-cov --all-features --locked --show-missing-lines --fail-under-lines 95
 
 # Licenses, advisories, banned/unknown sources (needs cargo-deny).
 deny:
@@ -40,7 +44,8 @@ run:
     cargo run
 
 # Start the local database (compose.yaml) and wait until it accepts connections.
-# It keeps running, and its data is kept in a Docker volume.
+# It keeps running, and its data is kept in a Docker volume. The tests and
+# sqlx recipes depend on it, so CI starts it the same way.
 db:
     docker compose up --detach --wait
 
@@ -49,17 +54,21 @@ db:
 db-stop:
     docker compose down
 
-# After changing a query or a migration: migrate the local database, then
-# regenerate .sqlx/ (commit it). Needs sqlx-cli (scripts/setup-dev.sh).
-sqlx-prepare: db
-    DATABASE_URL={{local_db}} sqlx migrate run
-    DATABASE_URL={{local_db}} cargo sqlx prepare -- --all-targets --all-features
+# Both sqlx recipes below work in `myshelf_sqlx`, a throwaway database
+# recreated from migrations/ each time (`sqlx database reset`), never in the
+# dev database (`myshelf`): its migration history may come from another
+# branch, and sqlx refuses to migrate it then. Needs sqlx-cli
+# (scripts/setup-dev.sh).
 
-# Fails if .sqlx/ doesn't match the queries and migrations. Needs a database
-# (CI passes its own): it is migrated first.
-sqlx-check database_url=local_db:
-    DATABASE_URL={{database_url}} sqlx migrate run
-    DATABASE_URL={{database_url}} cargo sqlx prepare --check -- --all-targets --all-features
+# After changing a query or a migration: regenerate .sqlx/ (commit it).
+sqlx-prepare: db
+    DATABASE_URL={{local_server}}/myshelf_sqlx sqlx database reset -y
+    DATABASE_URL={{local_server}}/myshelf_sqlx cargo sqlx prepare -- --all-targets --all-features
+
+# Fails if .sqlx/ doesn't match the queries and migrations.
+sqlx-check: db
+    DATABASE_URL={{local_server}}/myshelf_sqlx sqlx database reset -y
+    DATABASE_URL={{local_server}}/myshelf_sqlx cargo sqlx prepare --check -- --all-targets --all-features
 
 # Build the production Docker image.
 docker-build:

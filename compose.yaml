@@ -1,8 +1,8 @@
-# Local development database (`just db`). The tests don't use it: they have
-# their own PostgreSQL container (see tests/integration/database.rs).
+# Local development database (`just db`). The tests and CI use this server
+# too, with a database of their own (see tests/integration/main.rs).
 #
-# PostgreSQL 18, like the Scaleway deployment (infra/scaleway/main.tf) and the
-# tests (tests/integration/database.rs): change them together.
+# PostgreSQL 18, like the Scaleway deployment (infra/scaleway/main.tf): change
+# them together.
 services:
   postgres:
     image: postgres:18-alpine

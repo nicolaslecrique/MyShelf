@@ -11,11 +11,10 @@ just run                               # MCP server on http://127.0.0.1:3000/mcp
 ```
 
 `just` runs the quick checks (format, lint, tests), `just full-check` everything
-CI runs. The tests need Docker running, not `just db`: they share a PostgreSQL
-container of their own, `myshelf-tests-postgres-18`, in which each test gets
-an empty database. The first run creates the container (testcontainers), and
-later runs reuse it, so it stays running: `docker rm -f
-myshelf-tests-postgres-18` removes it (the next run creates it again).
+CI runs. The tests use the PostgreSQL of `just db` (and start it): each test
+gets an empty database of its own in it, deleted once the test passes.
+Outside `just` (e.g. from an IDE), they need
+`DATABASE_URL=postgres://myshelf:myshelf@127.0.0.1:5432/postgres`.
 
 ## Deploy your own (Scaleway Serverless Containers)
 
@@ -132,8 +131,9 @@ PostgreSQL 18 (its `uuidv7()` generates the ids), through
   `sqlx migrate add <name>`; never edit an applied one.
 - **Queries** are checked at compile time against the schema, using the query
   descriptions committed in `.sqlx/`: building never needs a database. After
-  changing a query or a migration, run `just sqlx-prepare` (migrates the local
-  database, then regenerates `.sqlx/`) and commit the result. CI fails if
+  changing a query or a migration, run `just sqlx-prepare` (regenerates `.sqlx/`
+  against a throwaway database, `myshelf_sqlx`, on the local server) and commit
+  the result. CI fails if
   `.sqlx/` is out of date.
 - **Tables**: `users` (a MyShelf account) and `user_identities` (the provider
   accounts that log in as a user, unique by issuer and `sub`). A user is

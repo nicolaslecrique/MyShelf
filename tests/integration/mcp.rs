@@ -13,6 +13,7 @@ use crate::support::{Client, TestServer};
 // The request-parameters type for "call a tool" (tool name + arguments), and
 // what a call returns.
 use rmcp::model::{CallToolRequestParams, CallToolResult};
+use sqlx::{AssertSqlSafe, ConnectOptions, PgPool};
 use uuid::Uuid;
 
 /// Calls `hello_me` (MCP `tools/call`): it takes no arguments from the AI (the
@@ -38,12 +39,50 @@ fn user_id(greeting: &str) -> Uuid {
     id.parse().expect(greeting)
 }
 
-// `#[tokio::test]` is like `#[test]` but starts an async runtime around the test,
-// so we can use `.await`. The client library is async, hence we need it.
-#[tokio::test]
-async fn hello_me_tool_works_end_to_end() {
+/// Runs `sql` in `db`, a query returning one number (e.g. `SELECT count(*) ...`).
+async fn count(db: &PgPool, sql: &'static str) -> i64 {
+    sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
+}
+
+/// The user stored for the identity `subject` at `issuer`, if any.
+async fn stored_user_id(db: &PgPool, issuer: &str, subject: &str) -> Option<Uuid> {
+    sqlx::query_scalar("SELECT user_id FROM user_identities WHERE issuer = $1 AND subject = $2")
+        .bind(issuer)
+        .bind(subject)
+        .fetch_optional(db)
+        .await
+        .unwrap()
+}
+
+/// Deletes `db`'s database, closing the app's connections to it: an outage,
+/// as far as the app can tell. Done from the server's `postgres` database, as
+/// a database can't delete itself.
+async fn delete_database(db: &PgPool) {
+    let options = db.connect_options();
+    let name = options.get_database().unwrap();
+    let mut connection = options
+        .as_ref()
+        .clone()
+        .database("postgres")
+        .connect()
+        .await
+        .unwrap();
+    // Names can't be query parameters; this one comes from sqlx.
+    sqlx::query(AssertSqlSafe(format!(
+        r#"DROP DATABASE "{name}" WITH (FORCE)"#
+    )))
+    .execute(&mut connection)
+    .await
+    .unwrap();
+}
+
+// `#[sqlx::test]` is like `#[test]` but starts an async runtime around the test,
+// so we can use `.await` (the client library is async), and gives it an empty
+// database (see `main.rs`).
+#[sqlx::test(migrations = false)]
+async fn hello_me_tool_works_end_to_end(db: PgPool) {
     let provider = FakeProvider::start().await;
-    let server = TestServer::start(&provider).await;
+    let server = TestServer::start(&provider, &db).await;
     let client = server.connect(&provider).await;
 
     // The server introduced itself when the client connected: AI apps show this
@@ -86,7 +125,7 @@ async fn hello_me_tool_works_end_to_end() {
             "Hello, user-123! You are logged in to MyShelf as user {id} (identity provider: {issuer})."
         )
     );
-    let stored = server.database().user_id(&issuer, "user-123").await;
+    let stored = stored_user_id(&db, &issuer, "user-123").await;
     assert_eq!(stored, Some(id));
 
     // Politely close the MCP session. `.ok()` ignores any error: the test already
@@ -96,10 +135,10 @@ async fn hello_me_tool_works_end_to_end() {
 
 /// Each account at the identity provider is one `MyShelf` user: the same one on
 /// every call, a different one for another account.
-#[tokio::test]
-async fn each_identity_is_one_user() {
+#[sqlx::test(migrations = false)]
+async fn each_identity_is_one_user(db: PgPool) {
     let provider = FakeProvider::start().await;
-    let server = TestServer::start(&provider).await;
+    let server = TestServer::start(&provider, &db).await;
     let alice = server.connect_as(&provider, "alice").await;
     let bob = server.connect_as(&provider, "bob").await;
 
@@ -110,18 +149,15 @@ async fn each_identity_is_one_user() {
     let alice_again = server.connect_as(&provider, "alice").await;
     assert_eq!(user_id(text(&hello_me(&alice_again).await)), alice_id);
 
-    assert_eq!(
-        server.database().count("SELECT count(*) FROM users").await,
-        2
-    );
+    assert_eq!(count(&db, "SELECT count(*) FROM users").await, 2);
 }
 
 /// A new user's first requests can arrive at the same time (an AI app often
 /// sends several): they must all get the same, single, `MyShelf` user.
-#[tokio::test]
-async fn concurrent_first_calls_create_one_user() {
+#[sqlx::test(migrations = false)]
+async fn concurrent_first_calls_create_one_user(db: PgPool) {
     let provider = FakeProvider::start().await;
-    let server = TestServer::start(&provider).await;
+    let server = TestServer::start(&provider, &db).await;
     let client = server.connect(&provider).await;
 
     // `peer()` is the handle that sends requests; clones share the connection.
@@ -140,24 +176,20 @@ async fn concurrent_first_calls_create_one_user() {
     assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
 
     // No other user left behind by the requests that lost the race.
-    let database = server.database();
-    assert_eq!(database.count("SELECT count(*) FROM users").await, 1);
-    assert_eq!(
-        database.count("SELECT count(*) FROM user_identities").await,
-        1
-    );
+    assert_eq!(count(&db, "SELECT count(*) FROM users").await, 1);
+    assert_eq!(count(&db, "SELECT count(*) FROM user_identities").await, 1);
 }
 
 /// When the database is down, the tool says so to the AI (a tool error, which
 /// it can relay to the user) instead of failing the request, and the server
 /// stays up. The outage: the database is deleted, which also cuts the app's
 /// connections to it.
-#[tokio::test]
-async fn database_outage_is_reported_as_a_tool_error() {
+#[sqlx::test(migrations = false)]
+async fn database_outage_is_reported_as_a_tool_error(db: PgPool) {
     let provider = FakeProvider::start().await;
-    let server = TestServer::start(&provider).await;
+    let server = TestServer::start(&provider, &db).await;
     let client = server.connect(&provider).await;
-    server.database().delete().await;
+    delete_database(&db).await;
 
     let result = hello_me(&client).await;
     assert_eq!(result.is_error, Some(true));

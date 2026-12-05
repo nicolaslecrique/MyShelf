@@ -1,5 +1,5 @@
-//! [`TestServer`]: the app served on a free port, with its own database
-//! ([`TestDatabase`]), and MCP clients connected to it.
+//! [`TestServer`]: the app served on a free port, with the test's database, and
+//! MCP clients connected to it.
 
 use crate::provider::FakeProvider;
 use myshelf::config::Config;
@@ -14,30 +14,44 @@ use rmcp::{
     transport::streamable_http_client::StreamableHttpClientTransportConfig,
 };
 use serde_json::json;
+use sqlx::{ConnectOptions, PgPool};
 
-use crate::database::TestDatabase;
+/// The URL of `db`'s database (the one `#[sqlx::test]` created for the test),
+/// to configure the app with.
+pub fn database_url(db: &PgPool) -> String {
+    db.connect_options().to_url_lossy().to_string()
+}
 
 /// The client handle returned by [`TestServer::connect`].
 pub type Client = RunningService<RoleClient, ()>;
 
 /// The app, served on a free port in the background of the test's runtime. It
-/// stops when the test ends (the runtime drops its background tasks).
+/// stops when this is dropped, at the end of the test.
 pub struct TestServer {
     /// e.g. `http://127.0.0.1:41234`
     base_url: String,
-    database: TestDatabase,
+    /// The background task serving the app.
+    task: tokio::task::JoinHandle<()>,
+}
+
+/// Stops the app, which closes its connections to the test's database: sqlx
+/// deletes the database right after the test, and that waits 5 s for open
+/// connections, then fails (the database is then only deleted at the next run).
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 impl TestServer {
-    /// Starts the server with login through `provider`.
-    pub async fn start(provider: &FakeProvider) -> Self {
-        Self::with_provider(&provider.issuer(), &provider.jwks_uri()).await
+    /// Starts the server with login through `provider`, storing in `db`.
+    pub async fn start(provider: &FakeProvider, db: &PgPool) -> Self {
+        Self::with_provider(&provider.issuer(), &provider.jwks_uri(), db).await
     }
 
     /// Starts the server with login through the provider `issuer`, whose keys
-    /// are at `jwks_uri`.
-    pub async fn with_provider(issuer: &str, jwks_uri: &str) -> Self {
-        let database = TestDatabase::create().await;
+    /// are at `jwks_uri`, storing in `db`.
+    pub async fn with_provider(issuer: &str, jwks_uri: &str, db: &PgPool) -> Self {
         // Port 0 = "any free port": tests run in parallel, and 3000 may be taken
         // by a server you're running in another terminal.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -52,7 +66,7 @@ impl TestServer {
                 "resource": format!("{base_url}/mcp"),
             },
             "database": {
-                "url": database.url(),
+                "url": database_url(db),
                 // Not 30 s: a test of a database outage may wait this long.
                 "acquire_timeout_secs": 2,
             },
@@ -61,13 +75,8 @@ impl TestServer {
         let app = myshelf::app(&config).await.unwrap();
         // The socket is already listening, so requests sent before this task
         // runs just wait: no need to poll until the server is ready.
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        Self { base_url, database }
-    }
-
-    /// The server's database.
-    pub fn database(&self) -> &TestDatabase {
-        &self.database
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self { base_url, task }
     }
 
     /// The full URL of `path`, e.g. `url("/health")`.
