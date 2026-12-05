@@ -6,6 +6,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
+anyhow = "1.0.105"
 axum = "0.8.9"
 figment = { version = "0.10.19", features = ["toml", "env"] }
 # Verifies the access tokens of logged-in users. aws_lc_rs: the same crypto

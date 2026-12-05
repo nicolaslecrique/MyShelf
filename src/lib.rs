@@ -22,6 +22,8 @@
 // between all incoming HTTP requests (handled concurrently on different threads).
 use std::sync::Arc;
 
+use anyhow::Context;
+
 mod auth;
 // `pub`: used by `main.rs` (and `config` by the tests too).
 pub mod config;
@@ -56,11 +58,9 @@ use rmcp::transport::streamable_http_server::{
 /// # Errors
 /// Returns an error if the login configuration is invalid, or the database
 /// can't be reached or migrated.
-pub async fn app(config: &Config) -> Result<axum::Router, Box<dyn std::error::Error>> {
-    let auth = Auth::new(auth_settings(&config.auth)).map_err(|e| format!("auth: {e}"))?;
-    let db = Db::connect(&config.database)
-        .await
-        .map_err(|e| format!("database: {e}"))?;
+pub async fn app(config: &Config) -> anyhow::Result<axum::Router> {
+    let auth = Auth::new(auth_settings(&config.auth)).context("auth")?;
+    let db = Db::connect(&config.database).await.context("database")?;
     // `axum::Router` maps URL paths to handlers. `nest_service("/mcp", ...)` says:
     // "every request whose path starts with /mcp is handled by this MCP service".
     let mcp = axum::Router::new().nest_service("/mcp", mcp_service(config, db));

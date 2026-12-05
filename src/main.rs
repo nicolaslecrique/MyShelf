@@ -1,6 +1,9 @@
 // The `myshelf` program: loads the configuration, then serves the app built by
 // `lib.rs` until it is asked to stop.
 
+use std::process::ExitCode;
+
+use anyhow::Context;
 use myshelf::config::Config;
 
 // `#[tokio::main]` turns `async fn main` into a normal `main` that starts the tokio
@@ -8,19 +11,32 @@ use myshelf::config::Config;
 // execute them. We need async because a server spends most of its time waiting
 // on the network, and async lets one thread juggle many connections.
 #[tokio::main]
-// `Box<dyn Error>`: "any error type" (e.g. port already in use). Returning a
-// Result from main lets us use `?` below, and Rust prints the error to stderr and
-// exits with a non-zero code if it fails.
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let config = Config::load().map_err(|e| format!("config: {e}"))?;
+// `anyhow::Result`: the error can be of any type (e.g. port already in use), and
+// `.context(...)` adds what was being done when it happened. Returning an `Err`
+// from main makes Rust print it to stderr and exit with a non-zero code: only
+// for errors that happen before logging is set up.
+async fn main() -> anyhow::Result<ExitCode> {
+    let config = Config::load().context("config")?;
     myshelf::logging::init(&config)?;
+    if let Err(e) = run(&config).await {
+        // Logged as one JSON line, like everything else, so that the log
+        // platform keeps it whole. `{:#}`: the error and its causes on one line.
+        let error = format!("{e:#}");
+        tracing::error!(error, "fatal");
+        return Ok(ExitCode::FAILURE);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Serves the app until the process is asked to stop.
+async fn run(config: &Config) -> anyhow::Result<()> {
     // The log field is named after the variable. (Computed first: coverage
     // reports expressions written inside `tracing` macros as missed even when
     // they run.)
     let version = env!("CARGO_PKG_VERSION");
     tracing::info!(version, "starting");
 
-    let app = myshelf::app(&config).await?;
+    let app = myshelf::app(config).await?;
 
     // Open a TCP socket and start listening.
     // - 127.0.0.1 = localhost only: other machines can't connect (safer for dev;

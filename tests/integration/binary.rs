@@ -129,9 +129,12 @@ async fn server_does_not_start_without_its_database() {
     .output()
     .await
     .expect("failed to run server");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "stderr: {stderr}");
-    assert!(stderr.contains("database:"), "stderr: {stderr}");
+    assert!(!output.status.success(), "{output:?}");
+    let logs = String::from_utf8(output.stdout).unwrap();
+    let fatal = find_event(&logs, "fatal");
+    assert_eq!(fatal["level"], "ERROR");
+    let error = fatal["error"].as_str().unwrap();
+    assert!(error.starts_with("database: connecting: "), "{error}");
 }
 
 /// SIGTERM (what the platform sends) stops the server cleanly, and the logs

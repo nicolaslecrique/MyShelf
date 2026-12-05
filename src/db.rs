@@ -9,6 +9,7 @@
 
 use std::time::Duration;
 
+use anyhow::Context;
 use secrecy::ExposeSecret;
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use uuid::Uuid;
@@ -28,7 +29,7 @@ impl Db {
     ///
     /// # Errors
     /// Returns an error if the database can't be reached or a migration fails.
-    pub async fn connect(config: &DatabaseConfig) -> Result<Self, Box<dyn std::error::Error>> {
+    pub async fn connect(config: &DatabaseConfig) -> anyhow::Result<Self> {
         let pool = PgPoolOptions::new()
             // A Serverless SQL Database caps connections by its size.
             .max_connections(5)
@@ -38,8 +39,12 @@ impl Db {
             // Database from scaling to zero. Reconnecting costs little.
             .idle_timeout(Duration::from_mins(1))
             .connect(config.url.expose_secret())
-            .await?;
-        sqlx::migrate!().run(&pool).await?;
+            .await
+            .context("connecting")?;
+        sqlx::migrate!()
+            .run(&pool)
+            .await
+            .context("applying migrations")?;
         Ok(Self { pool })
     }
 

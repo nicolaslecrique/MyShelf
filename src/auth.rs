@@ -28,6 +28,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use anyhow::Context;
 use axum::{
     Json, Router,
     extract::{Request, State},
@@ -151,10 +152,10 @@ impl Auth {
     /// # Errors
     /// Returns an error if `issuer` or `resource` is not an absolute URL, or if
     /// the HTTP client can't be built.
-    pub fn new(settings: AuthSettings) -> Result<Self, Box<dyn std::error::Error>> {
-        Url::parse(&settings.issuer).map_err(|e| format!("issuer {:?}: {e}", settings.issuer))?;
+    pub fn new(settings: AuthSettings) -> anyhow::Result<Self> {
+        Url::parse(&settings.issuer).with_context(|| format!("issuer {:?}", settings.issuer))?;
         let resource = Url::parse(&settings.resource)
-            .map_err(|e| format!("resource {:?}: {e}", settings.resource))?;
+            .with_context(|| format!("resource {:?}", settings.resource))?;
         // RFC 9728: the metadata of `https://host/mcp` is served at
         // `https://host/.well-known/oauth-protected-resource/mcp`.
         let path = resource.path().trim_end_matches('/');
