@@ -12,7 +12,8 @@ local_db := "postgres://myshelf:myshelf@127.0.0.1:5432/myshelf"
 check: fmt clippy test
 
 # Before committing: everything CI runs (its jobs call these same recipes).
-full-check: fmt clippy coverage deny
+# `sqlx-check` uses the local database, which `db` starts and leaves running.
+full-check: fmt clippy coverage db sqlx-check deny
 
 fmt:
     cargo fmt --all -- --check

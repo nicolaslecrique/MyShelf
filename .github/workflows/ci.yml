@@ -66,10 +66,14 @@ jobs:
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
+        # The steps start once the container is healthy: without a health check,
+        # they could run before PostgreSQL accepts connections. Checked every
+        # second (default: 30s), so with more retries (default: 3).
+        # Over TCP (-h): on first start the image runs a temporary server,
+        # reachable only through its socket, which must not count as ready.
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -h 127.0.0.1"
           --health-interval 1s
-          --health-timeout 5s
           --health-retries 30
     steps:
       - uses: actions/checkout@v7

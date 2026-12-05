@@ -17,7 +17,9 @@ services:
       # PostgreSQL 18 images keep their data under /var/lib/postgresql/18/.
       - postgres-data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "myshelf", "-d", "myshelf"]
+      # Over TCP (-h): on first start the image runs a temporary server,
+      # reachable only through its socket, which must not count as ready.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "myshelf", "-d", "myshelf"]
       interval: 1s
       timeout: 5s
       retries: 30
