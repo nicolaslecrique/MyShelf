@@ -35,8 +35,7 @@ provider "scaleway" {
 
 # The database: a Serverless SQL Database, Scaleway's cheapest PostgreSQL. With
 # min_cpu = 0 it scales to zero when idle, and is then billed for its storage
-# only. Waking up takes a few seconds (see acquire_timeout_secs in
-# myshelf.example.toml).
+# only. Waking up takes a few seconds.
 resource "scaleway_sdb_sql_database" "main" {
   name    = "myshelf"
   version = "18" # as compose.yaml (local, tests, CI). Changing it RECREATES the database (data lost).

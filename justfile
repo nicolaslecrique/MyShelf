@@ -60,15 +60,15 @@ db-stop:
 # branch, and sqlx refuses to migrate it then. Needs sqlx-cli
 # (scripts/setup-dev.sh).
 
+sqlx_db := local_server + "/myshelf_sqlx"
+
 # After changing a query or a migration: regenerate .sqlx/ (commit it).
-sqlx-prepare: db
-    DATABASE_URL={{local_server}}/myshelf_sqlx sqlx database reset -y
-    DATABASE_URL={{local_server}}/myshelf_sqlx cargo sqlx prepare -- --all-targets --all-features
+sqlx-prepare *args: db
+    DATABASE_URL={{sqlx_db}} sqlx database reset -y
+    DATABASE_URL={{sqlx_db}} cargo sqlx prepare {{args}} -- --all-targets --all-features
 
 # Fails if .sqlx/ doesn't match the queries and migrations.
-sqlx-check: db
-    DATABASE_URL={{local_server}}/myshelf_sqlx sqlx database reset -y
-    DATABASE_URL={{local_server}}/myshelf_sqlx cargo sqlx prepare --check -- --all-targets --all-features
+sqlx-check: (sqlx-prepare "--check")
 
 # Build the production Docker image.
 docker-build:

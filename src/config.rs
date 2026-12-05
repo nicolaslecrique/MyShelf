@@ -48,10 +48,6 @@ pub struct DatabaseConfig {
     /// `?sslmode=verify-full` for a database outside the machine. A secret: it
     /// holds the password.
     pub url: String,
-    /// Maximum number of open connections. A Serverless SQL Database caps
-    /// connections by its size, and each instance of the app opens its own.
-    #[serde(default = "DatabaseConfig::default_max_connections")]
-    pub max_connections: u32,
     /// Seconds a request waits for a connection before failing. It includes
     /// waking up an idle Serverless SQL Database, which takes a few seconds.
     #[serde(default = "DatabaseConfig::default_acquire_timeout_secs")]
@@ -59,10 +55,6 @@ pub struct DatabaseConfig {
 }
 
 impl DatabaseConfig {
-    fn default_max_connections() -> u32 {
-        5
-    }
-
     fn default_acquire_timeout_secs() -> u64 {
         30
     }

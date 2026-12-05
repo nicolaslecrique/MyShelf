@@ -29,7 +29,8 @@ impl Db {
     /// Returns an error if the database can't be reached or a migration fails.
     pub async fn connect(config: &DatabaseConfig) -> Result<Self, Box<dyn std::error::Error>> {
         let pool = PgPoolOptions::new()
-            .max_connections(config.max_connections)
+            // A Serverless SQL Database caps connections by its size.
+            .max_connections(5)
             .acquire_timeout(Duration::from_secs(config.acquire_timeout_secs))
             // Close idle connections after 1 min (sqlx's default: 10): Scaleway
             // doesn't say whether an open connection keeps a Serverless SQL

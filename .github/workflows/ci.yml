@@ -41,6 +41,8 @@ jobs:
       - uses: taiki-e/install-action@just
       - run: just clippy
 
+  # Everything that needs PostgreSQL: both recipes start it first (`just db`,
+  # compose.yaml), as locally.
   test:
     runs-on: ubuntu-latest
     steps:
@@ -50,25 +52,15 @@ jobs:
           components: llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@just
-      - uses: taiki-e/install-action@cargo-llvm-cov
-      # Starts PostgreSQL first (`just db`, compose.yaml), as locally.
-      - run: just coverage
-
-  # .sqlx/ (the query descriptions sqlx's macros compile against, see
-  # `src/db.rs`) must match the queries and migrations: it is regenerated
-  # against a real database (`just db`, as locally) and compared. The other
-  # jobs compile against it without a database.
-  sqlx:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@just
       - uses: taiki-e/install-action@v2
         with:
-          tool: sqlx-cli@0.9.1
+          tool: cargo-llvm-cov,sqlx-cli@0.9.1
+      # .sqlx/ (the query descriptions sqlx's macros compile against, see
+      # `src/db.rs`) must match the queries and migrations: it is regenerated
+      # against a real database and compared. The other jobs compile against
+      # it without a database.
       - run: just sqlx-check
+      - run: just coverage
 
   deny:
     runs-on: ubuntu-latest
@@ -126,7 +118,7 @@ jobs:
   # *skipped*, and GitHub treats a skipped required check as passing.
   # Skipped dependencies are fine (e.g. `docker` on the scheduled run).
   ci-ok:
-    needs: [fmt, clippy, test, sqlx, deny, docker]
+    needs: [fmt, clippy, test, deny, docker]
     if: always()
     runs-on: ubuntu-latest
     steps:

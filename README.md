@@ -133,8 +133,7 @@ PostgreSQL 18 (its `uuidv7()` generates the ids), through
   descriptions committed in `.sqlx/`: building never needs a database. After
   changing a query or a migration, run `just sqlx-prepare` (regenerates `.sqlx/`
   against a throwaway database, `myshelf_sqlx`, on the local server) and commit
-  the result. CI fails if
-  `.sqlx/` is out of date.
+  the result. CI fails if `.sqlx/` is out of date.
 - **Tables**: `users` (a MyShelf account) and `user_identities` (the provider
   accounts that log in as a user, unique by issuer and `sub`). A user is
   created by their first tool call, not at login: MyShelf never sees logins,

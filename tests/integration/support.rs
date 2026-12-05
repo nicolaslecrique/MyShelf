@@ -22,6 +22,15 @@ pub fn database_url(db: &PgPool) -> String {
     db.connect_options().to_url_lossy().to_string()
 }
 
+/// A free local address: bind port 0 (the OS picks a free port), then release
+/// it. Nothing listens there until someone binds it again.
+pub fn free_address() -> std::net::SocketAddr {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+}
+
 /// The client handle returned by [`TestServer::connect`].
 pub type Client = RunningService<RoleClient, ()>;
 

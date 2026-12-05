@@ -23,9 +23,8 @@ COPY src ./src
 # Embedded in the binary by `sqlx::migrate!()`.
 COPY migrations ./migrations
 # sqlx's query macros check the SQL against these descriptions: no database
-# is needed to build.
+# is needed to build (without DATABASE_URL, sqlx uses them).
 COPY .sqlx ./.sqlx
-ENV SQLX_OFFLINE=true
 RUN cargo build --release --locked
 
 # Minimal runtime: glibc + CA certs + non-root user, no shell.

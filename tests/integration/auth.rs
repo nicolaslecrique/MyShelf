@@ -3,7 +3,7 @@
 //! client can use the tools is tested in `mcp.rs`.
 
 use crate::provider::{FakeProvider, PUBLISHED_SECRET};
-use crate::support::TestServer;
+use crate::support::{TestServer, free_address};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -150,11 +150,8 @@ async fn invalid_tokens_are_rejected(db: PgPool) {
 /// later), not 401 (which would make clients log the user out).
 #[sqlx::test(migrations = false)]
 async fn unreachable_provider_is_a_temporary_error(db: PgPool) {
-    // An address nothing listens on: bind a free port, then release it.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    // An address nothing listens on.
+    let closed = free_address();
     let issuer = format!("http://{closed}");
     let server = TestServer::with_provider(&issuer, &format!("{issuer}/jwks"), &db).await;
     // Any well-formed token: it is refused before its signature is checked.

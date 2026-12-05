@@ -11,7 +11,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 use tokio::process::{Child, Command};
 
-use crate::support::database_url;
+use crate::support::{database_url, free_address};
 
 /// The binary, with no config file, so that a developer's local `myshelf.toml`
 /// (e.g. `log_filter = "trace"`) can't change the tests' behaviour.
@@ -22,15 +22,6 @@ fn myshelf() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_myshelf"));
     command.env("MYSHELF_CONFIG", "/nonexistent/myshelf.toml");
     command
-}
-
-/// A free local address: bind port 0 (the OS picks a free port), then release
-/// it. Nothing listens there until someone binds it again.
-fn free_address() -> std::net::SocketAddr {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
 }
 
 /// The binary, configured with every required setting. The provider is only

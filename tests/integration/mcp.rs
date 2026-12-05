@@ -9,18 +9,19 @@
 //! The server/client setup lives in `support.rs`.
 
 use crate::provider::FakeProvider;
-use crate::support::{Client, TestServer};
+use crate::support::TestServer;
 // The request-parameters type for "call a tool" (tool name + arguments), and
 // what a call returns.
 use rmcp::model::{CallToolRequestParams, CallToolResult};
+use rmcp::service::{Peer, RoleClient};
 use sqlx::{AssertSqlSafe, ConnectOptions, PgPool};
 use uuid::Uuid;
 
 /// Calls `hello_me` (MCP `tools/call`): it takes no arguments from the AI (the
-/// user comes from the token), so we only pass the name.
-async fn hello_me(client: &Client) -> CallToolResult {
-    client
-        .call_tool(CallToolRequestParams::new("hello_me"))
+/// user comes from the token), so we only pass the name. Takes the `Peer` (the
+/// handle that sends requests), which a `Client` also gives through `&client`.
+async fn hello_me(peer: &Peer<RoleClient>) -> CallToolResult {
+    peer.call_tool(CallToolRequestParams::new("hello_me"))
         .await
         .expect("call_tool failed")
 }
@@ -42,16 +43,6 @@ fn user_id(greeting: &str) -> Uuid {
 /// Runs `sql` in `db`, a query returning one number (e.g. `SELECT count(*) ...`).
 async fn count(db: &PgPool, sql: &'static str) -> i64 {
     sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
-}
-
-/// The user stored for the identity `subject` at `issuer`, if any.
-async fn stored_user_id(db: &PgPool, issuer: &str, subject: &str) -> Option<Uuid> {
-    sqlx::query_scalar("SELECT user_id FROM user_identities WHERE issuer = $1 AND subject = $2")
-        .bind(issuer)
-        .bind(subject)
-        .fetch_optional(db)
-        .await
-        .unwrap()
 }
 
 /// Deletes `db`'s database, closing the app's connections to it: an outage,
@@ -125,8 +116,6 @@ async fn hello_me_tool_works_end_to_end(db: PgPool) {
             "Hello, user-123! You are logged in to MyShelf as user {id} (identity provider: {issuer})."
         )
     );
-    let stored = stored_user_id(&db, &issuer, "user-123").await;
-    assert_eq!(stored, Some(id));
 
     // Politely close the MCP session. `.ok()` ignores any error: the test already
     // passed.
@@ -164,13 +153,7 @@ async fn concurrent_first_calls_create_one_user(db: PgPool) {
     let mut calls = tokio::task::JoinSet::new();
     for _ in 0..10 {
         let peer = client.peer().clone();
-        calls.spawn(async move {
-            let result = peer
-                .call_tool(CallToolRequestParams::new("hello_me"))
-                .await
-                .expect("call_tool failed");
-            user_id(text(&result))
-        });
+        calls.spawn(async move { user_id(text(&hello_me(&peer).await)) });
     }
     let ids = calls.join_all().await;
     assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");

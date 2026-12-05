@@ -13,17 +13,15 @@ CREATE TABLE users (
 -- An account at an identity provider, linked to the user it logs in as. A user
 -- can have several, e.g. after moving to another provider.
 CREATE TABLE user_identities (
-    id uuid PRIMARY KEY DEFAULT uuidv7(),
-    user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     -- The provider's issuer URL, exactly as in its tokens' `iss` claim.
     issuer text NOT NULL,
     -- The account's id at that provider: the tokens' `sub` claim.
     subject text NOT NULL,
+    user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     created_at timestamptz NOT NULL DEFAULT now(),
-    -- Prevents duplicate links for the same external account. OpenID Connect
-    -- identifies an account by this pair: a `sub` is unique only within its
-    -- issuer.
-    UNIQUE (issuer, subject)
+    -- OpenID Connect identifies an account by this pair: a `sub` is unique
+    -- only within its issuer. Also prevents duplicate links for an account.
+    PRIMARY KEY (issuer, subject)
 );
 
 -- A user's identities: for the foreign key (deleting a user) and lookups by user.
