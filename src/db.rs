@@ -9,6 +9,7 @@
 
 use std::time::Duration;
 
+use secrecy::ExposeSecret;
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use uuid::Uuid;
 
@@ -36,7 +37,7 @@ impl Db {
             // doesn't say whether an open connection keeps a Serverless SQL
             // Database from scaling to zero. Reconnecting costs little.
             .idle_timeout(Duration::from_mins(1))
-            .connect(&config.url)
+            .connect(config.url.expose_secret())
             .await?;
         sqlx::migrate!().run(&pool).await?;
         Ok(Self { pool })

@@ -2,6 +2,7 @@ use figment::{
     Figment,
     providers::{Env, Format, Toml},
 };
+use secrecy::SecretString;
 use serde::Deserialize;
 use url::Url;
 
@@ -15,8 +16,8 @@ use url::Url;
 ///    which is how deployments configure the server. `__` separates nested keys:
 ///    `MYSHELF_AUTH__ISSUER` sets `auth.issuer`.
 ///
-/// No `Debug`: it would print the database password (in `database.url`).
-#[derive(Deserialize)]
+/// Safe to print with `Debug`: secrets are `SecretString`s, shown redacted.
+#[derive(Debug, Deserialize)]
 pub struct Config {
     /// `host:port` the HTTP server binds to.
     #[serde(default = "Config::default_listen_address")]
@@ -42,12 +43,12 @@ pub struct Config {
 }
 
 /// The PostgreSQL database `MyShelf` stores its data in.
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct DatabaseConfig {
     /// Connection URL, `postgres://user:password@host:port/dbname`, with
     /// `?sslmode=verify-full` for a database outside the machine. A secret: it
     /// holds the password.
-    pub url: String,
+    pub url: SecretString,
     /// Seconds a request waits for a connection before failing. It includes
     /// waking up an idle Serverless SQL Database, which takes a few seconds.
     #[serde(default = "DatabaseConfig::default_acquire_timeout_secs")]
