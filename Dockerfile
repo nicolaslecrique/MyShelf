@@ -10,7 +10,7 @@ WORKDIR /app
 
 # Compute the dependency recipe (only changes when Cargo.toml/lock change).
 FROM chef AS planner
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
 RUN cargo chef prepare --recipe-path recipe.json
 
@@ -18,8 +18,13 @@ RUN cargo chef prepare --recipe-path recipe.json
 FROM chef AS builder
 COPY --from=planner /app/recipe.json recipe.json
 RUN cargo chef cook --release --locked --recipe-path recipe.json
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
+# Embedded in the binary by `sqlx::migrate!()`.
+COPY migrations ./migrations
+# sqlx's query macros check the SQL against these descriptions: no database
+# is needed to build (without DATABASE_URL, sqlx uses them).
+COPY .sqlx ./.sqlx
 RUN cargo build --release --locked
 
 # Minimal runtime: glibc + CA certs + non-root user, no shell.

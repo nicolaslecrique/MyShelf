@@ -22,14 +22,18 @@
 // between all incoming HTTP requests (handled concurrently on different threads).
 use std::sync::Arc;
 
+use anyhow::Context;
+
 mod auth;
 // `pub`: used by `main.rs` (and `config` by the tests too).
 pub mod config;
+mod db;
 pub mod logging;
 mod my_shelf;
 
 use auth::{Auth, AuthSettings};
 use config::{AuthConfig, Config};
+use db::Db;
 use my_shelf::MyShelf;
 
 // `use` brings names into scope so we can write `tool` instead of `rmcp::tool`.
@@ -48,15 +52,22 @@ use rmcp::transport::streamable_http_server::{
 
 /// The whole HTTP application: every route, ready to be served.
 ///
+/// Connects to the database and brings its schema up to date first, so a
+/// server that can't reach its database doesn't start.
+///
 /// # Errors
-/// Returns an error if the login configuration is invalid.
-pub fn app(config: &Config) -> Result<axum::Router, Box<dyn std::error::Error>> {
-    let auth = Auth::new(auth_settings(&config.auth)).map_err(|e| format!("auth: {e}"))?;
+/// Returns an error if the login configuration is invalid, or the database
+/// can't be reached or migrated.
+pub async fn app(config: &Config) -> anyhow::Result<axum::Router> {
+    let auth = Auth::new(auth_settings(&config.auth)).context("auth")?;
+    let db = Db::connect(&config.database).await.context("database")?;
     // `axum::Router` maps URL paths to handlers. `nest_service("/mcp", ...)` says:
     // "every request whose path starts with /mcp is handled by this MCP service".
-    let mcp = axum::Router::new().nest_service("/mcp", mcp_service(config));
+    let mcp = axum::Router::new().nest_service("/mcp", mcp_service(config, db));
     Ok(axum::Router::new()
         // A liveness probe for the platform (e.g. Scaleway's health check).
+        // It doesn't touch the database on purpose: probing it every 30 s
+        // would keep an idle Serverless SQL Database awake, and billed.
         .route("/health", axum::routing::get(|| async { "ok" }))
         // `merge` adds another router's routes to this one. `protect` puts `/mcp`
         // behind login and adds the routes clients use to find how to log in.
@@ -81,12 +92,14 @@ fn auth_settings(config: &AuthConfig) -> AuthSettings {
 }
 
 /// Builds the MCP-over-HTTP service serving `MyShelf`'s tools.
-fn mcp_service(config: &Config) -> StreamableHttpService<MyShelf, NeverSessionManager> {
+fn mcp_service(config: &Config, db: Db) -> StreamableHttpService<MyShelf, NeverSessionManager> {
     StreamableHttpService::new(
         // 1) A *factory closure* (`|| ...` is an anonymous function with no args).
         //    It is called to create a handler for each request. It wraps the
-        //    handler in `Ok` because creation is allowed to fail.
-        || Ok(MyShelf),
+        //    handler in `Ok` because creation is allowed to fail. `move` hands
+        //    `db` to the closure, which gives each handler a clone (the same
+        //    connection pool).
+        move || Ok(MyShelf::new(db.clone())),
         // 2) The session manager, wrapped in `Arc` so it can be shared across threads.
         //    Here: none (stateless).
         Arc::new(NeverSessionManager::default()),

@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 const SIGNING_KEY: &[u8] = include_bytes!("../fixtures/test_signing_key.pem");
 /// The key id (`kid`) the provider publishes its key under.
 const KEY_ID: &str = "test-key";
+/// The `sub` of the test user that `claims` issues tokens for.
+pub const SUBJECT: &str = "user-123";
 /// A shared secret the provider also publishes (as `kid` `shared-secret`), which
 /// the server must never accept: anyone can read it from the key set.
 pub const PUBLISHED_SECRET: &[u8] = b"published-secret";
@@ -72,12 +74,18 @@ impl FakeProvider {
         self.jwks_fetches.load(Ordering::SeqCst)
     }
 
-    /// The claims of a valid token for user `user-123`, issued for `resource`.
+    /// The claims of a valid token for the test user ([`SUBJECT`]), issued for
+    /// `resource`.
     pub fn claims(&self, resource: &str) -> Value {
+        self.claims_as(resource, SUBJECT)
+    }
+
+    /// The claims of a valid token for user `subject`, issued for `resource`.
+    pub fn claims_as(&self, resource: &str, subject: &str) -> Value {
         json!({
             "iss": self.issuer(),
             "aud": resource,
-            "sub": "user-123",
+            "sub": subject,
             "exp": jsonwebtoken::get_current_timestamp() + 300,
         })
     }

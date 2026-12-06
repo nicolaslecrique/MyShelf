@@ -8,6 +8,12 @@
 //! Only what the binary alone does (config loading, logs, signals) is tested by
 //! running it, in `binary.rs`.
 //!
+//! Tests that need a database are `#[sqlx::test(migrations = false)]`: each
+//! gets an empty database of its own (its `PgPool` argument), created in the
+//! PostgreSQL server at `DATABASE_URL` (`just db`'s, see the justfile). sqlx
+//! deletes it after a passing test, or at the next run. `migrations = false`:
+//! the app migrates it itself when it starts, as in production.
+//!
 //! WHY a folder with a `main.rs`: Cargo compiles every top-level file in
 //! `tests/` as its own test crate, but a folder with a `main.rs` as one crate.
 //! So all tests build into one binary, the helpers are shared by the test

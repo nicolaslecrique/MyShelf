@@ -1,7 +1,7 @@
-# MyShelf configuration example. Every setting but [auth] has a built-in
-# default (shown commented out below). To run locally, copy this file to
-# myshelf.toml (git-ignored): [auth] is filled in for that, and you uncomment
-# what else you change.
+# MyShelf configuration example. Every setting but [auth] and [database] has a
+# built-in default (shown commented out below). To run locally, copy this file
+# to myshelf.toml (git-ignored): [auth] and [database] are filled in for that,
+# and you uncomment what else you change.
 # Any key can also be set with an env var MYSHELF_<KEY> (e.g.
 # MYSHELF_LISTEN_ADDRESS), which takes priority over the file. Deployments
 # use env vars only.
@@ -16,8 +16,9 @@
 # allowed_hosts = ["localhost", "127.0.0.1", "::1"]
 
 # Which logs to keep: a level, optionally with per-crate
-# levels. rmcp (the MCP library) is chatty at info.
-# log_filter = "info,rmcp=warn"
+# levels. rmcp (the MCP library) is chatty at info, and sqlx logs PostgreSQL's
+# notices at info (warn keeps its slow query warnings).
+# log_filter = "info,rmcp=warn,sqlx=warn"
 
 # Login for the /mcp endpoint, with any OAuth / OpenID Connect provider (WorkOS
 # AuthKit, Keycloak, Logto...). Required: the server doesn't start without it.
@@ -40,3 +41,11 @@ resource = "http://127.0.0.1:3000/mcp"
 # keys_min_refresh_interval_secs = 30
 # Timeout, in seconds, of each request to the provider.
 # http_timeout_secs = 5
+
+# The PostgreSQL database. Required: the server doesn't start without it, nor
+# if it can't reach it. Migrations are applied at startup.
+# Env var form: MYSHELF_DATABASE__URL (a secret: it holds the password).
+[database]
+# The local database started by `just db` (compose.yaml). For a database on
+# another machine, add ?sslmode=verify-full (encrypted, server checked).
+url = "postgres://myshelf:myshelf@127.0.0.1:5432/myshelf"

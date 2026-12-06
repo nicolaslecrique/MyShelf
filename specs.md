@@ -69,7 +69,6 @@ We use envelop encryption:
 
 - when we store an item, we serialize with MessagePack, compress with Zstd, encrypt with the shelf key, then store it
 - json should be less than 1MB (at reception, before any optimization)
-- metadata is created_at, updated_at, archived_at
 
 
 ### List of operations

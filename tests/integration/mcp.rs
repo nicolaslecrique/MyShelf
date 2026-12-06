@@ -1,4 +1,4 @@
-//! End-to-end test of the MCP endpoint (`/mcp`) and its `hello_me` tool:
+//! End-to-end tests of the MCP endpoint (`/mcp`) and its `hello_me` tool:
 //! talks to the server as a logged-in MCP client over HTTP. Login itself is
 //! tested in `auth.rs`.
 //!
@@ -10,15 +10,70 @@
 
 use crate::provider::FakeProvider;
 use crate::support::TestServer;
-// The request-parameters type for "call a tool" (tool name + arguments).
-use rmcp::model::CallToolRequestParams;
+// The request-parameters type for "call a tool" (tool name + arguments), and
+// what a call returns.
+use rmcp::model::{CallToolRequestParams, CallToolResult};
+use rmcp::service::{Peer, RoleClient};
+use sqlx::{AssertSqlSafe, ConnectOptions, PgPool};
+use uuid::Uuid;
 
-// `#[tokio::test]` is like `#[test]` but starts an async runtime around the test,
-// so we can use `.await`. The client library is async, hence we need it.
-#[tokio::test]
-async fn hello_me_tool_works_end_to_end() {
+/// Calls `hello_me` (MCP `tools/call`): it takes no arguments from the AI (the
+/// user comes from the token), so we only pass the name. Takes the `Peer` (the
+/// handle that sends requests), which a `Client` also gives through `&client`.
+async fn hello_me(peer: &Peer<RoleClient>) -> CallToolResult {
+    peer.call_tool(CallToolRequestParams::new("hello_me"))
+        .await
+        .expect("call_tool failed")
+}
+
+/// The text of a tool result. A tool result is a list of content items (text,
+/// image, ...): we take the first one and require it to be text (`as_text()`
+/// returns `None` otherwise).
+fn text(result: &CallToolResult) -> &str {
+    &result.content[0].as_text().expect("text content").text
+}
+
+/// The `MyShelf` user id in a `hello_me` greeting ("... as user <id> (...").
+fn user_id(greeting: &str) -> Uuid {
+    let (_, rest) = greeting.split_once(" as user ").expect(greeting);
+    let (id, _) = rest.split_once(' ').expect(greeting);
+    id.parse().expect(greeting)
+}
+
+/// Runs `sql` in `db`, a query returning one number (e.g. `SELECT count(*) ...`).
+async fn count(db: &PgPool, sql: &'static str) -> i64 {
+    sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
+}
+
+/// Deletes `db`'s database, closing the app's connections to it: an outage,
+/// as far as the app can tell. Done from the server's `postgres` database, as
+/// a database can't delete itself.
+async fn delete_database(db: &PgPool) {
+    let options = db.connect_options();
+    let name = options.get_database().unwrap();
+    let mut connection = options
+        .as_ref()
+        .clone()
+        .database("postgres")
+        .connect()
+        .await
+        .unwrap();
+    // Names can't be query parameters; this one comes from sqlx.
+    sqlx::query(AssertSqlSafe(format!(
+        r#"DROP DATABASE "{name}" WITH (FORCE)"#
+    )))
+    .execute(&mut connection)
+    .await
+    .unwrap();
+}
+
+// `#[sqlx::test]` is like `#[test]` but starts an async runtime around the test,
+// so we can use `.await` (the client library is async), and gives it an empty
+// database (see `main.rs`).
+#[sqlx::test(migrations = false)]
+async fn hello_me_tool_works_end_to_end(db: PgPool) {
     let provider = FakeProvider::start().await;
-    let server = TestServer::start(&provider).await;
+    let server = TestServer::start(&provider, &db).await;
     let client = server.connect(&provider).await;
 
     // The server introduced itself when the client connected: AI apps show this
@@ -42,35 +97,88 @@ async fn hello_me_tool_works_end_to_end() {
         "tools: {tools:?}"
     );
 
-    // STEP 2 - invocation: call the tool (MCP `tools/call`) by name. `hello_me`
-    // takes no arguments from the AI (the user comes from the token), so we only
-    // pass the name.
-    let result = client
-        .call_tool(CallToolRequestParams::new("hello_me"))
-        .await
-        .expect("call_tool failed");
-    // MCP distinguishes "the call failed at protocol level" (the `expect` above)
-    // from "the tool ran but reported an error" (`is_error`). We want the latter
-    // to be false. `Some(false)` because the field is optional (`Option<bool>`) and
-    // the server sets it explicitly.
+    // STEP 2 - invocation: call the tool (MCP `tools/call`) by name.
+    let result = hello_me(&client).await;
+    // MCP distinguishes "the call failed at protocol level" (the `expect` in
+    // `hello_me`) from "the tool ran but reported an error" (`is_error`). We
+    // want the latter to be false. `Some(false)` because the field is optional
+    // (`Option<bool>`) and the server sets it explicitly.
     assert_eq!(result.is_error, Some(false));
-    // A tool result is a list of content items (text, image, ...). We take the
-    // first one, require it to be text (`as_text()` returns `None` otherwise),
-    // and copy the string out.
-    let text = result.content[0]
-        .as_text()
-        .expect("text content")
-        .text
-        .clone();
     // The real check: the server returned exactly what `hello_me` should say,
-    // for the user the fake provider logged in: tools know who is calling.
+    // for the user the fake provider logged in: tools know who is calling, and
+    // their first call created their MyShelf account.
+    let greeting = text(&result);
+    let id = user_id(greeting);
     let issuer = provider.issuer();
     assert_eq!(
-        text,
-        format!("Hello, user-123! You are logged in to MyShelf (identity provider: {issuer}).")
+        greeting,
+        format!(
+            "Hello, user-123! You are logged in to MyShelf as user {id} (identity provider: {issuer})."
+        )
     );
 
     // Politely close the MCP session. `.ok()` ignores any error: the test already
     // passed.
     client.cancel().await.ok();
+}
+
+/// Each account at the identity provider is one `MyShelf` user: the same one on
+/// every call, a different one for another account.
+#[sqlx::test(migrations = false)]
+async fn each_identity_is_one_user(db: PgPool) {
+    let provider = FakeProvider::start().await;
+    let server = TestServer::start(&provider, &db).await;
+    let alice = server.connect_as(&provider, "alice").await;
+    let bob = server.connect_as(&provider, "bob").await;
+
+    let alice_id = user_id(text(&hello_me(&alice).await));
+    let bob_id = user_id(text(&hello_me(&bob).await));
+    assert_ne!(alice_id, bob_id);
+    // Again, from a new connection: same user.
+    let alice_again = server.connect_as(&provider, "alice").await;
+    assert_eq!(user_id(text(&hello_me(&alice_again).await)), alice_id);
+
+    assert_eq!(count(&db, "SELECT count(*) FROM users").await, 2);
+}
+
+/// A new user's first requests can arrive at the same time (an AI app often
+/// sends several): they must all get the same, single, `MyShelf` user.
+#[sqlx::test(migrations = false)]
+async fn concurrent_first_calls_create_one_user(db: PgPool) {
+    let provider = FakeProvider::start().await;
+    let server = TestServer::start(&provider, &db).await;
+    let client = server.connect(&provider).await;
+
+    // `peer()` is the handle that sends requests; clones share the connection.
+    let mut calls = tokio::task::JoinSet::new();
+    for _ in 0..10 {
+        let peer = client.peer().clone();
+        calls.spawn(async move { user_id(text(&hello_me(&peer).await)) });
+    }
+    let ids = calls.join_all().await;
+    assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
+
+    // No other user left behind by the requests that lost the race.
+    assert_eq!(count(&db, "SELECT count(*) FROM users").await, 1);
+    assert_eq!(count(&db, "SELECT count(*) FROM user_identities").await, 1);
+}
+
+/// When the database is down, the tool says so to the AI (a tool error, which
+/// it can relay to the user) instead of failing the request, and the server
+/// stays up. The outage: the database is deleted, which also cuts the app's
+/// connections to it.
+#[sqlx::test(migrations = false)]
+async fn database_outage_is_reported_as_a_tool_error(db: PgPool) {
+    let provider = FakeProvider::start().await;
+    let server = TestServer::start(&provider, &db).await;
+    let client = server.connect(&provider).await;
+    delete_database(&db).await;
+
+    let result = hello_me(&client).await;
+    assert_eq!(result.is_error, Some(true));
+    assert_eq!(
+        text(&result),
+        "MyShelf's storage is unavailable right now, try again later."
+    );
+    assert_eq!(server.get("/health").await.status(), 200);
 }

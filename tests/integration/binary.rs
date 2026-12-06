@@ -1,13 +1,17 @@
 //! Tests of what only the `myshelf` program does, so they run the compiled
-//! binary: refusing to start without login configured, JSON logs on stdout,
-//! and stopping cleanly on a signal. Everything else is tested in the test
-//! process (see `support.rs`), which is simpler and faster.
+//! binary: refusing to start without login configured or without its
+//! database, JSON logs on stdout, and stopping cleanly on a signal. Everything
+//! else is tested in the test process (see `support.rs`), which is simpler and
+//! faster.
 
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
 use serde_json::Value;
+use sqlx::{ConnectOptions, PgPool};
 use tokio::process::{Child, Command};
+
+use crate::support::{database_url, free_address};
 
 /// The binary, with no config file, so that a developer's local `myshelf.toml`
 /// (e.g. `log_filter = "trace"`) can't change the tests' behaviour.
@@ -20,6 +24,19 @@ fn myshelf() -> Command {
     command
 }
 
+/// The binary, configured with every required setting. The provider is only
+/// contacted to check a token, which these tests never send.
+fn configured_myshelf(addr: std::net::SocketAddr, database_url: &str) -> Command {
+    let mut command = myshelf();
+    command
+        .env("MYSHELF_LISTEN_ADDRESS", addr.to_string())
+        .env("MYSHELF_AUTH__ISSUER", "https://provider.invalid")
+        .env("MYSHELF_AUTH__JWKS_URI", "https://provider.invalid/jwks")
+        .env("MYSHELF_AUTH__RESOURCE", format!("http://{addr}/mcp"))
+        .env("MYSHELF_DATABASE__URL", database_url);
+    command
+}
+
 /// A running server process.
 struct Server {
     child: Child,
@@ -27,20 +44,12 @@ struct Server {
 }
 
 impl Server {
-    /// Starts the server on a free port and waits until it accepts connections.
-    async fn start() -> Self {
-        // Ask the OS for a free port (binding to port 0), then release it for
-        // the server: it must be told its port before it starts.
-        let addr = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
-        let child = myshelf()
-            .env("MYSHELF_LISTEN_ADDRESS", addr.to_string())
-            // The provider is only contacted to check a token, never here.
-            .env("MYSHELF_AUTH__ISSUER", "https://provider.invalid")
-            .env("MYSHELF_AUTH__JWKS_URI", "https://provider.invalid/jwks")
-            .env("MYSHELF_AUTH__RESOURCE", format!("http://{addr}/mcp"))
+    /// Starts the server on a free port, storing in `db`, and waits until it
+    /// accepts connections.
+    async fn start(db: &PgPool) -> Self {
+        // The server must be told its port before it starts.
+        let addr = free_address();
+        let child = configured_myshelf(addr, &database_url(db))
             // Logs are collected by `stop`. A pipe is fine here: these tests
             // log a few lines, far below what fills one.
             .stdout(Stdio::piped())
@@ -106,11 +115,35 @@ async fn server_does_not_start_without_auth_config() {
     assert!(stderr.contains("missing field `auth`"), "stderr: {stderr}");
 }
 
+/// A server that can't use its database doesn't start (and its platform
+/// reports it), rather than failing every request. The database is one that
+/// doesn't exist on a running server: it refuses at once, where an unreachable
+/// server would be retried for 30 s.
+#[sqlx::test(migrations = false)]
+async fn server_does_not_start_without_its_database(db: PgPool) {
+    let url = db
+        .connect_options()
+        .as_ref()
+        .clone()
+        .database("nonexistent")
+        .to_url_lossy();
+    let output = configured_myshelf(free_address(), url.as_str())
+        .output()
+        .await
+        .expect("failed to run server");
+    assert!(!output.status.success(), "{output:?}");
+    let logs = String::from_utf8(output.stdout).unwrap();
+    let fatal = find_event(&logs, "fatal");
+    assert_eq!(fatal["level"], "ERROR");
+    let error = fatal["error"].as_str().unwrap();
+    assert!(error.starts_with("database: connecting: "), "{error}");
+}
+
 /// SIGTERM (what the platform sends) stops the server cleanly, and the logs
 /// are JSON lines covering startup, each request and shutdown.
-#[tokio::test]
-async fn json_logs_cover_startup_requests_and_shutdown() {
-    let server = Server::start().await;
+#[sqlx::test(migrations = false)]
+async fn json_logs_cover_startup_requests_and_shutdown(db: PgPool) {
+    let server = Server::start(&db).await;
     reqwest::get(format!("http://{}/health", server.addr))
         .await
         .unwrap();

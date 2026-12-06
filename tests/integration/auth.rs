@@ -3,9 +3,10 @@
 //! client can use the tools is tested in `mcp.rs`.
 
 use crate::provider::{FakeProvider, PUBLISHED_SECRET};
-use crate::support::TestServer;
+use crate::support::{TestServer, free_address};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde_json::{Value, json};
+use sqlx::PgPool;
 
 /// The value of header `name` in `response`, if any.
 fn header<'a>(response: &'a reqwest::Response, name: &str) -> Option<&'a str> {
@@ -25,10 +26,10 @@ async fn post_mcp(server: &TestServer, authorization: Option<&str>) -> reqwest::
 
 /// Without a token, `/mcp` answers 401 with where to find how to log in: this
 /// is what makes MCP clients (Claude...) start their login flow.
-#[tokio::test]
-async fn mcp_without_token_points_to_the_login_metadata() {
+#[sqlx::test(migrations = false)]
+async fn mcp_without_token_points_to_the_login_metadata(db: PgPool) {
     let provider = FakeProvider::start().await;
-    let server = TestServer::start(&provider).await;
+    let server = TestServer::start(&provider, &db).await;
     let metadata_url = server.url("/.well-known/oauth-protected-resource/mcp");
     let challenge = format!(r#"Bearer resource_metadata="{metadata_url}""#);
 
@@ -53,10 +54,10 @@ async fn mcp_without_token_points_to_the_login_metadata() {
 }
 
 /// The protected resource metadata (RFC 9728) names the provider to log in with.
-#[tokio::test]
-async fn protected_resource_metadata_names_the_provider() {
+#[sqlx::test(migrations = false)]
+async fn protected_resource_metadata_names_the_provider(db: PgPool) {
     let provider = FakeProvider::start().await;
-    let server = TestServer::start(&provider).await;
+    let server = TestServer::start(&provider, &db).await;
     let response = server
         .get("/.well-known/oauth-protected-resource/mcp")
         .await;
@@ -70,10 +71,10 @@ async fn protected_resource_metadata_names_the_provider() {
 }
 
 /// Every kind of bad token gets a 401 `invalid_token`, so the client logs in again.
-#[tokio::test]
-async fn invalid_tokens_are_rejected() {
+#[sqlx::test(migrations = false)]
+async fn invalid_tokens_are_rejected(db: PgPool) {
     let provider = FakeProvider::start().await;
-    let server = TestServer::start(&provider).await;
+    let server = TestServer::start(&provider, &db).await;
     let valid = provider.claims(&server.resource());
     // A valid token with one claim changed.
     let with = |claim: &str, value: Value| {
@@ -147,15 +148,12 @@ async fn invalid_tokens_are_rejected() {
 
 /// If the provider can't be reached, tokens can't be checked: 503 (retry
 /// later), not 401 (which would make clients log the user out).
-#[tokio::test]
-async fn unreachable_provider_is_a_temporary_error() {
-    // An address nothing listens on: bind a free port, then release it.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+#[sqlx::test(migrations = false)]
+async fn unreachable_provider_is_a_temporary_error(db: PgPool) {
+    // An address nothing listens on.
+    let closed = free_address();
     let issuer = format!("http://{closed}");
-    let server = TestServer::with_provider(&issuer, &format!("{issuer}/jwks")).await;
+    let server = TestServer::with_provider(&issuer, &format!("{issuer}/jwks"), &db).await;
     // Any well-formed token: it is refused before its signature is checked.
     let provider = FakeProvider::start().await;
     let token = provider.sign(&json!({ "iss": issuer }));

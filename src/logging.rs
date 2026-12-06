@@ -13,7 +13,7 @@ use crate::config::Config;
 ///
 /// # Errors
 /// Returns an error if `log_filter` is invalid.
-pub fn init(config: &Config) -> Result<(), Box<dyn std::error::Error>> {
+pub fn init(config: &Config) -> anyhow::Result<()> {
     // A default level plus optional per-crate levels, e.g. `info,rmcp=warn`.
     let filter: Targets = config.log_filter.parse()?;
     let stdout = tracing_subscriber::fmt::layer()
