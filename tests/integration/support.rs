@@ -74,11 +74,7 @@ impl TestServer {
                 "jwks_uri": jwks_uri,
                 "resource": format!("{base_url}/mcp"),
             },
-            "database": {
-                "url": database_url(db),
-                // Not 30 s: a test of a database outage may wait this long.
-                "acquire_timeout_secs": 2,
-            },
+            "database": { "url": database_url(db) },
         }))
         .unwrap();
         let app = myshelf::app(&config).await.unwrap();

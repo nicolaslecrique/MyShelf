@@ -49,16 +49,6 @@ pub struct DatabaseConfig {
     /// `?sslmode=verify-full` for a database outside the machine. A secret: it
     /// holds the password.
     pub url: SecretString,
-    /// Seconds a request waits for a connection before failing. It includes
-    /// waking up an idle Serverless SQL Database, which takes a few seconds.
-    #[serde(default = "DatabaseConfig::default_acquire_timeout_secs")]
-    pub acquire_timeout_secs: u64,
-}
-
-impl DatabaseConfig {
-    fn default_acquire_timeout_secs() -> u64 {
-        30
-    }
 }
 
 /// The `OAuth` / `OpenID Connect` provider users log in with (`WorkOS` `AuthKit`,

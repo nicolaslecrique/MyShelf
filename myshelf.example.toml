@@ -49,6 +49,3 @@ resource = "http://127.0.0.1:3000/mcp"
 # The local database started by `just db` (compose.yaml). For a database on
 # another machine, add ?sslmode=verify-full (encrypted, server checked).
 url = "postgres://myshelf:myshelf@127.0.0.1:5432/myshelf"
-# Seconds a request waits for a connection before failing (including waking up
-# an idle Scaleway Serverless SQL Database, which takes a few seconds).
-# acquire_timeout_secs = 30

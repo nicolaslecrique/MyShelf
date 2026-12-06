@@ -33,7 +33,9 @@ impl Db {
         let pool = PgPoolOptions::new()
             // A Serverless SQL Database caps connections by its size.
             .max_connections(5)
-            .acquire_timeout(Duration::from_secs(config.acquire_timeout_secs))
+            // A request waits up to sqlx's default 30 s for a connection,
+            // which covers waking up an idle Serverless SQL Database (a few
+            // seconds).
             // Close idle connections after 1 min (sqlx's default: 10): Scaleway
             // doesn't say whether an open connection keeps a Serverless SQL
             // Database from scaling to zero. Reconnecting costs little.

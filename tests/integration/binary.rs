@@ -8,7 +8,7 @@ use std::process::{Output, Stdio};
 use std::time::Duration;
 
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{ConnectOptions, PgPool};
 use tokio::process::{Child, Command};
 
 use crate::support::{database_url, free_address};
@@ -115,20 +115,22 @@ async fn server_does_not_start_without_auth_config() {
     assert!(stderr.contains("missing field `auth`"), "stderr: {stderr}");
 }
 
-/// A server that can't reach its database doesn't start (and its platform
-/// reports it), rather than failing every request.
-#[tokio::test]
-async fn server_does_not_start_without_its_database() {
-    let nothing_there = free_address();
-    let output = configured_myshelf(
-        free_address(),
-        &format!("postgres://myshelf:myshelf@{nothing_there}/myshelf"),
-    )
-    // Gives up after 1 s instead of the default 30.
-    .env("MYSHELF_DATABASE__ACQUIRE_TIMEOUT_SECS", "1")
-    .output()
-    .await
-    .expect("failed to run server");
+/// A server that can't use its database doesn't start (and its platform
+/// reports it), rather than failing every request. The database is one that
+/// doesn't exist on a running server: it refuses at once, where an unreachable
+/// server would be retried for 30 s.
+#[sqlx::test(migrations = false)]
+async fn server_does_not_start_without_its_database(db: PgPool) {
+    let url = db
+        .connect_options()
+        .as_ref()
+        .clone()
+        .database("nonexistent")
+        .to_url_lossy();
+    let output = configured_myshelf(free_address(), url.as_str())
+        .output()
+        .await
+        .expect("failed to run server");
     assert!(!output.status.success(), "{output:?}");
     let logs = String::from_utf8(output.stdout).unwrap();
     let fatal = find_event(&logs, "fatal");
