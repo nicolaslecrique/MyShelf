@@ -50,7 +50,7 @@ impl MyShelf {
         // The first call of a new user creates their MyShelf account.
         let user_id = self
             .db
-            .user_id(&user.issuer, &user.subject)
+            .get_or_create_user(&user.issuer, &user.subject)
             .await
             .map_err(storage_unavailable)?;
         // `format!` builds an owned `String`, filling each `{}` with the next
