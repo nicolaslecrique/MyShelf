@@ -24,5 +24,5 @@ CREATE TABLE user_identities (
     PRIMARY KEY (issuer, subject)
 );
 
--- A user's identities: for the foreign key (deleting a user) and lookups by user.
-CREATE INDEX user_identities_user_id_idx ON user_identities (user_id);
+-- No index on `user_id`: deleting a user (the cascade) scans this table, which
+-- is fine for a rare event on a small table. Add one if that becomes slow.
