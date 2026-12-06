@@ -7,8 +7,6 @@
 // query descriptions committed in `.sqlx/`: after changing a query or a
 // migration, run `just sqlx-prepare` (see README "Database").
 
-use std::time::Duration;
-
 use anyhow::Context;
 use secrecy::ExposeSecret;
 use sqlx::postgres::{PgPool, PgPoolOptions};
@@ -33,13 +31,6 @@ impl Db {
         let pool = PgPoolOptions::new()
             // A Serverless SQL Database caps connections by its size.
             .max_connections(5)
-            // A request waits up to sqlx's default 30 s for a connection,
-            // which covers waking up an idle Serverless SQL Database (a few
-            // seconds).
-            // Close idle connections after 1 min (sqlx's default: 10): Scaleway
-            // doesn't say whether an open connection keeps a Serverless SQL
-            // Database from scaling to zero. Reconnecting costs little.
-            .idle_timeout(Duration::from_mins(1))
             .connect(config.url.expose_secret())
             .await
             .context("connecting")?;
