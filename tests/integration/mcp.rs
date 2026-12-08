@@ -9,12 +9,12 @@
 //! The server/client setup lives in `support.rs`.
 
 use crate::provider::FakeProvider;
-use crate::support::TestServer;
+use crate::support::{TestServer, count, delete_database, text};
 // The request-parameters type for "call a tool" (tool name + arguments), and
 // what a call returns.
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use rmcp::service::{Peer, RoleClient};
-use sqlx::{AssertSqlSafe, ConnectOptions, PgPool};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 /// Calls `hello_me` (MCP `tools/call`): it takes no arguments from the AI (the
@@ -26,45 +26,11 @@ async fn hello_me(peer: &Peer<RoleClient>) -> CallToolResult {
         .expect("call_tool failed")
 }
 
-/// The text of a tool result. A tool result is a list of content items (text,
-/// image, ...): we take the first one and require it to be text (`as_text()`
-/// returns `None` otherwise).
-fn text(result: &CallToolResult) -> &str {
-    &result.content[0].as_text().expect("text content").text
-}
-
 /// The `MyShelf` user id in a `hello_me` greeting ("... as user <id> (...").
 fn user_id(greeting: &str) -> Uuid {
     let (_, rest) = greeting.split_once(" as user ").expect(greeting);
     let (id, _) = rest.split_once(' ').expect(greeting);
     id.parse().expect(greeting)
-}
-
-/// Runs `sql` in `db`, a query returning one number (e.g. `SELECT count(*) ...`).
-async fn count(db: &PgPool, sql: &'static str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
-}
-
-/// Deletes `db`'s database, closing the app's connections to it: an outage,
-/// as far as the app can tell. Done from the server's `postgres` database, as
-/// a database can't delete itself.
-async fn delete_database(db: &PgPool) {
-    let options = db.connect_options();
-    let name = options.get_database().unwrap();
-    let mut connection = options
-        .as_ref()
-        .clone()
-        .database("postgres")
-        .connect()
-        .await
-        .unwrap();
-    // Names can't be query parameters; this one comes from sqlx.
-    sqlx::query(AssertSqlSafe(format!(
-        r#"DROP DATABASE "{name}" WITH (FORCE)"#
-    )))
-    .execute(&mut connection)
-    .await
-    .unwrap();
 }
 
 // `#[sqlx::test]` is like `#[test]` but starts an async runtime around the test,

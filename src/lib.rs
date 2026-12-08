@@ -27,6 +27,7 @@ use anyhow::Context;
 mod auth;
 // `pub`: used by `main.rs` (and `config` by the tests too).
 pub mod config;
+mod core;
 mod db;
 pub mod logging;
 mod my_shelf;
