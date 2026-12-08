@@ -137,7 +137,8 @@ PostgreSQL 18 (its `uuidv7()` generates the ids), through
 - **Tables**: `users` (a MyShelf account) and `user_identities` (the provider
   accounts that log in as a user, unique by issuer and `sub`). A user is
   created by their first tool call, not at login: MyShelf never sees logins,
-  only tokens.
+  only tokens. `shelves` (title, description, the JSON Schema of their items;
+  not encrypted yet) and `user_shelves` (which user owns which shelf).
 - **Configuration**: `[database]` in `myshelf.toml` or `MYSHELF_DATABASE__URL`
   (see `myshelf.example.toml`). The server doesn't start if it can't reach
   the database.
@@ -175,8 +176,9 @@ Cockpit's Grafana (Explore), adding `| json` to filter on fields, e.g.
 | `src/main.rs` | The program: loads the config, listens, graceful shutdown |
 | `src/config.rs` | Configuration (defaults, `myshelf.toml`, `MYSHELF_*` env vars) |
 | `src/auth.rs` | Checks OAuth access tokens and serves the protected resource metadata |
-| `src/db.rs` | The database: the only module that writes SQL |
-| `src/my_shelf.rs` | The MCP tools |
+| `src/core/` | The business logic (shelf rules...), called by the MCP tools |
+| `src/db/` | The database: the only module that writes SQL |
+| `src/my_shelf.rs` | The MCP tools: translate between MCP and `core` |
 | `src/logging.rs` | JSON logs to stdout |
 | `migrations/` | The database schema, applied at startup |
 
