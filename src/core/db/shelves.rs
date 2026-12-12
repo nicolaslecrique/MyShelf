@@ -6,7 +6,7 @@ use sqlx::PgExecutor;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{Db, Tx};
+use super::{Db, Error, Tx};
 
 /// A shelf, as stored.
 pub struct ShelfRow {
@@ -45,7 +45,7 @@ async fn find_shelf<'e>(
     executor: impl PgExecutor<'e>,
     user_id: Uuid,
     shelf_id: Uuid,
-) -> Result<Option<ShelfRow>, sqlx::Error> {
+) -> Result<Option<ShelfRow>, Error> {
     sqlx::query_as!(
         ShelfRow,
         "SELECT s.id, s.title, s.description, s.json_schema,
@@ -57,13 +57,14 @@ async fn find_shelf<'e>(
     )
     .fetch_optional(executor)
     .await
+    .map_err(Error::from)
 }
 
 async fn list_shelves<'e>(
     executor: impl PgExecutor<'e>,
     user_id: Uuid,
     archived: bool,
-) -> Result<Vec<ShelfSummaryRow>, sqlx::Error> {
+) -> Result<Vec<ShelfSummaryRow>, Error> {
     // Ids are `uuidv7()`s: ordering by id lists the oldest shelves first.
     sqlx::query_as!(
         ShelfSummaryRow,
@@ -77,6 +78,7 @@ async fn list_shelves<'e>(
     )
     .fetch_all(executor)
     .await
+    .map_err(Error::from)
 }
 
 impl Db {
@@ -88,7 +90,7 @@ impl Db {
         &self,
         user_id: Uuid,
         shelf_id: Uuid,
-    ) -> Result<Option<ShelfRow>, sqlx::Error> {
+    ) -> Result<Option<ShelfRow>, Error> {
         find_shelf(&self.pool, user_id, shelf_id).await
     }
 
@@ -101,7 +103,7 @@ impl Db {
         &self,
         user_id: Uuid,
         archived: bool,
-    ) -> Result<Vec<ShelfSummaryRow>, sqlx::Error> {
+    ) -> Result<Vec<ShelfSummaryRow>, Error> {
         list_shelves(&self.pool, user_id, archived).await
     }
 }
@@ -115,7 +117,7 @@ impl Tx {
         &mut self,
         user_id: Uuid,
         shelf_id: Uuid,
-    ) -> Result<Option<ShelfRow>, sqlx::Error> {
+    ) -> Result<Option<ShelfRow>, Error> {
         find_shelf(&mut *self.tx, user_id, shelf_id).await
     }
 
@@ -127,7 +129,7 @@ impl Tx {
         &mut self,
         user_id: Uuid,
         archived: bool,
-    ) -> Result<Vec<ShelfSummaryRow>, sqlx::Error> {
+    ) -> Result<Vec<ShelfSummaryRow>, Error> {
         list_shelves(&mut *self.tx, user_id, archived).await
     }
 
@@ -139,7 +141,7 @@ impl Tx {
         &mut self,
         user_id: Uuid,
         fields: &ShelfFields<'_>,
-    ) -> Result<ShelfRow, sqlx::Error> {
+    ) -> Result<ShelfRow, Error> {
         let row = sqlx::query_as!(
             ShelfRow,
             "INSERT INTO shelves (title, description, json_schema) VALUES ($1, $2, $3)
@@ -170,7 +172,7 @@ impl Tx {
         user_id: Uuid,
         shelf_id: Uuid,
         fields: &ShelfFields<'_>,
-    ) -> Result<Option<ShelfRow>, sqlx::Error> {
+    ) -> Result<Option<ShelfRow>, Error> {
         sqlx::query_as!(
             ShelfRow,
             r#"UPDATE shelves s
@@ -187,6 +189,7 @@ impl Tx {
         )
         .fetch_optional(&mut *self.tx)
         .await
+        .map_err(Error::from)
     }
 
     /// Archives the user's shelf or unarchives it, and returns it, or `None`
@@ -201,7 +204,7 @@ impl Tx {
         user_id: Uuid,
         shelf_id: Uuid,
         archived: bool,
-    ) -> Result<Option<ShelfSummaryRow>, sqlx::Error> {
+    ) -> Result<Option<ShelfSummaryRow>, Error> {
         sqlx::query_as!(
             ShelfSummaryRow,
             r#"UPDATE shelves s
@@ -216,5 +219,6 @@ impl Tx {
         )
         .fetch_optional(&mut *self.tx)
         .await
+        .map_err(Error::from)
     }
 }

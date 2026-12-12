@@ -1,18 +1,29 @@
 // The business logic (specs.md, "Architecture"): what MyShelf does, whoever
-// asks: the MCP tools (`my_shelf.rs`) today, a REST API later. It reads and
-// writes through `db` and knows nothing of HTTP, MCP or SQL.
+// asks: the MCP tools (`mcp_api.rs`) today, a REST API later. It reads and
+// writes through `db`, its private module, and knows nothing of HTTP, MCP or
+// SQL.
 //
-// Its functions take the logged-in user (`AuthUser`) and only ever act on
-// that user's data.
+// Its API is the methods of `Core`. They take the logged-in user (`AuthUser`)
+// and only ever act on that user's data.
 
 use std::fmt;
 
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
-use crate::db::Db;
+use crate::config::DatabaseConfig;
 
+// Private: only the core (this module and its children) can use the database.
+mod db;
 pub mod shelves;
+
+/// The business logic, with what it needs to run (the database). Cheap to
+/// clone: clones share the same connections. Built once at startup and given
+/// to every interface (MCP, later REST).
+#[derive(Clone)]
+pub struct Core {
+    db: db::Db,
+}
 
 /// Why the core refused or failed a request. Except for `Storage`, the
 /// message (`Display`) is meant for the caller: it says what to change.
@@ -52,17 +63,32 @@ impl fmt::Display for Error {
     }
 }
 
-impl From<sqlx::Error> for Error {
-    fn from(error: sqlx::Error) -> Self {
+impl From<db::Error> for Error {
+    fn from(error: db::Error) -> Self {
         Self::Storage(error.into())
     }
 }
 
-/// The id of the logged-in user, creating their `MyShelf` account on their
-/// first request.
-///
-/// # Errors
-/// `Storage` if the database fails.
-pub async fn user_id(db: &Db, user: &AuthUser) -> Result<Uuid, Error> {
-    Ok(db.get_or_create_user(&user.issuer, &user.subject).await?)
+impl Core {
+    /// Connects to the database, then brings its schema up to date.
+    ///
+    /// # Errors
+    /// Returns an error if the database can't be reached or a migration fails.
+    pub async fn connect(config: &DatabaseConfig) -> anyhow::Result<Self> {
+        Ok(Self {
+            db: db::Db::connect(config).await?,
+        })
+    }
+
+    /// The id of the logged-in user, creating their `MyShelf` account on their
+    /// first request.
+    ///
+    /// # Errors
+    /// `Storage` if the database fails.
+    pub async fn user_id(&self, user: &AuthUser) -> Result<Uuid, Error> {
+        Ok(self
+            .db
+            .get_or_create_user(&user.issuer, &user.subject)
+            .await?)
+    }
 }

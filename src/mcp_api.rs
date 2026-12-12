@@ -18,8 +18,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
-use crate::core::shelves;
-use crate::db::Db;
+use crate::core::{Core, shelves};
 
 // `#[derive(Clone)]` auto-generates a `.clone()` method. The MCP service creates a
 // fresh server handler per request (see the closure in `mcp_service`, `lib.rs`), and the macros
@@ -27,7 +26,7 @@ use crate::db::Db;
 #[derive(Clone)]
 // This is the type that *is* our MCP server; its `#[tool]` methods become MCP tools.
 pub struct MyShelf {
-    db: Db,
+    core: Core,
 }
 
 /// The parameters of `create_shelf`.
@@ -143,8 +142,8 @@ struct ShelfList {
 // after it.)
 #[allow(clippy::needless_pass_by_value)]
 impl MyShelf {
-    pub fn new(db: Db) -> Self {
-        Self { db }
+    pub fn new(core: Core) -> Self {
+        Self { core }
     }
 
     // `///` is a *doc comment*. rmcp reuses it as the tool's description, which
@@ -162,9 +161,7 @@ impl MyShelf {
     // as opposed to a protocol error.
     async fn hello_me(&self, user: AuthUser) -> Result<String, String> {
         // The first call of a new user creates their MyShelf account.
-        let user_id = crate::core::user_id(&self.db, &user)
-            .await
-            .map_err(tool_error)?;
+        let user_id = self.core.user_id(&user).await.map_err(tool_error)?;
         // `format!` builds an owned `String`, filling each `{}` with the next
         // argument (or the variable named inside the braces).
         Ok(format!(
@@ -195,7 +192,9 @@ impl MyShelf {
             description: params.description,
             json_schema: Value::Object(params.json_schema),
         };
-        let shelf = shelves::create(&self.db, &user, new)
+        let shelf = self
+            .core
+            .create_shelf(&user, new)
             .await
             .map_err(tool_error)?;
         Ok(Json(shelf.into()))
@@ -215,7 +214,9 @@ impl MyShelf {
             description: params.description,
             json_schema: params.json_schema.map(Value::Object),
         };
-        let shelf = shelves::update(&self.db, &user, params.id, changes)
+        let shelf = self
+            .core
+            .update_shelf(&user, params.id, changes)
             .await
             .map_err(tool_error)?;
         Ok(Json(shelf.into()))
@@ -229,7 +230,9 @@ impl MyShelf {
         user: AuthUser,
         Parameters(params): Parameters<ShelfId>,
     ) -> Result<Json<ShelfSummary>, String> {
-        let shelf = shelves::archive(&self.db, &user, params.id)
+        let shelf = self
+            .core
+            .archive_shelf(&user, params.id)
             .await
             .map_err(tool_error)?;
         Ok(Json(shelf.into()))
@@ -243,7 +246,9 @@ impl MyShelf {
         user: AuthUser,
         Parameters(params): Parameters<ShelfId>,
     ) -> Result<Json<ShelfSummary>, String> {
-        let shelf = shelves::unarchive(&self.db, &user, params.id)
+        let shelf = self
+            .core
+            .unarchive_shelf(&user, params.id)
             .await
             .map_err(tool_error)?;
         Ok(Json(shelf.into()))
@@ -271,14 +276,18 @@ impl MyShelf {
         user: AuthUser,
         Parameters(params): Parameters<ShelfId>,
     ) -> Result<Json<Shelf>, String> {
-        let shelf = shelves::get(&self.db, &user, params.id)
+        let shelf = self
+            .core
+            .get_shelf(&user, params.id)
             .await
             .map_err(tool_error)?;
         Ok(Json(shelf.into()))
     }
 
     async fn list(&self, user: &AuthUser, archived: bool) -> Result<Json<ShelfList>, String> {
-        let list = shelves::list(&self.db, user, archived)
+        let list = self
+            .core
+            .list_shelves(user, archived)
             .await
             .map_err(tool_error)?;
         Ok(Json(ShelfList {

@@ -176,9 +176,9 @@ Cockpit's Grafana (Explore), adding `| json` to filter on fields, e.g.
 | `src/main.rs` | The program: loads the config, listens, graceful shutdown |
 | `src/config.rs` | Configuration (defaults, `myshelf.toml`, `MYSHELF_*` env vars) |
 | `src/auth.rs` | Checks OAuth access tokens and serves the protected resource metadata |
-| `src/core/` | The business logic (shelf rules...), called by the MCP tools |
-| `src/db/` | The database: the only module that writes SQL |
-| `src/my_shelf.rs` | The MCP tools: translate between MCP and `core` |
+| `src/core/` | The business logic (shelf rules...): the methods of `Core`, called by the MCP tools |
+| `src/core/db/` | The database: the only module that writes SQL, private to `core` |
+| `src/mcp_api.rs` | The MCP tools: translate between MCP and `Core` |
 | `src/logging.rs` | JSON logs to stdout |
 | `migrations/` | The database schema, applied at startup |
 
@@ -188,3 +188,10 @@ durations, names): everything comes from `AuthSettings`, which `lib.rs` builds
 from the config. Only external crates (axum, rmcp, jsonwebtoken, reqwest...)
 are allowed, so it could be moved to its own crate and used by another app.
 Nothing checks this automatically yet: keep it in mind when changing it.
+
+**Rule: interfaces only go through `Core`.** The MCP tools (and later the REST
+API) hold a `Core` and call its methods; they keep only what is specific to
+their protocol (parameter and result types, error messages). The compiler
+enforces that they can't reach the database: `db` is a private module of
+`core`. Likewise `core` never names sqlx: database failures reach it as
+`db::Error`.

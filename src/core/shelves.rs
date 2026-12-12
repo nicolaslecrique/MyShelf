@@ -14,9 +14,9 @@ use serde_json::Value;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{Error, user_id};
+use super::db::{ShelfFields, ShelfRow, ShelfSummaryRow, Tx};
+use super::{Core, Error};
 use crate::auth::AuthUser;
-use crate::db::{Db, ShelfFields, ShelfRow, ShelfSummaryRow, Tx};
 
 /// Longest title, in characters.
 const MAX_TITLE_CHARS: usize = 200;
@@ -69,155 +69,163 @@ pub struct ShelfChanges {
     pub json_schema: Option<Value>,
 }
 
-/// Creates a shelf for the user.
-///
-/// # Errors
-/// `Invalid` or `TitleTaken` if the shelf breaks a rule, `Storage` if the
-/// database fails.
-pub async fn create(db: &Db, user: &AuthUser, new: NewShelf) -> Result<Shelf, Error> {
-    let title = check_title(&new.title)?;
-    let description = check_description(&new.description)?;
-    let json_schema = check_json_schema(&new.json_schema)?;
-    let user_id = user_id(db, user).await?;
+impl Core {
+    /// Creates a shelf for the user.
+    ///
+    /// # Errors
+    /// `Invalid` or `TitleTaken` if the shelf breaks a rule, `Storage` if the
+    /// database fails.
+    pub async fn create_shelf(&self, user: &AuthUser, new: NewShelf) -> Result<Shelf, Error> {
+        let title = check_title(&new.title)?;
+        let description = check_description(&new.description)?;
+        let json_schema = check_json_schema(&new.json_schema)?;
+        let user_id = self.user_id(user).await?;
 
-    let mut tx = db.begin().await?;
-    tx.lock_user(user_id).await?;
-    check_title_free(&mut tx, user_id, title, None).await?;
-    let fields = ShelfFields {
-        title,
-        description,
-        json_schema: &json_schema,
-    };
-    let row = tx.insert_shelf(user_id, &fields).await?;
-    tx.commit().await?;
-    shelf(row)
-}
-
-/// Changes some of the title, description and schema of one of the user's
-/// shelves.
-///
-/// # Errors
-/// `ShelfNotFound`, `ShelfArchived`, `Invalid` or `TitleTaken` if the change
-/// can't be made, `Storage` if the database fails.
-pub async fn update(
-    db: &Db,
-    user: &AuthUser,
-    id: Uuid,
-    changes: ShelfChanges,
-) -> Result<Shelf, Error> {
-    if changes.title.is_none() && changes.description.is_none() && changes.json_schema.is_none() {
-        return Err(Error::Invalid(
-            "Nothing to change: give a new title, description or json_schema.".to_string(),
-        ));
+        let mut tx = self.db.begin().await?;
+        tx.lock_user(user_id).await?;
+        check_title_free(&mut tx, user_id, title, None).await?;
+        let fields = ShelfFields {
+            title,
+            description,
+            json_schema: &json_schema,
+        };
+        let row = tx.insert_shelf(user_id, &fields).await?;
+        tx.commit().await?;
+        shelf(row)
     }
-    let title = changes.title.as_deref().map(check_title).transpose()?;
-    let description = changes
-        .description
-        .as_deref()
-        .map(check_description)
-        .transpose()?;
-    let json_schema = changes
-        .json_schema
-        .as_ref()
-        .map(check_json_schema)
-        .transpose()?;
-    let user_id = user_id(db, user).await?;
 
-    let mut tx = db.begin().await?;
-    tx.lock_user(user_id).await?;
-    let current = tx
-        .find_shelf(user_id, id)
-        .await?
-        .ok_or(Error::ShelfNotFound(id))?;
-    if current.archived_at.is_some() {
-        return Err(Error::ShelfArchived(id));
-    }
-    if let Some(title) = title {
-        check_title_free(&mut tx, user_id, title, Some(id)).await?;
-    }
-    // Once shelves have items, a new schema will be checked against all of
-    // them here (specs.md, "Schema migration").
-    let fields = ShelfFields {
-        title: title.unwrap_or(&current.title),
-        description: description.unwrap_or(&current.description),
-        json_schema: json_schema.as_deref().unwrap_or(&current.json_schema),
-    };
-    let row = tx
-        .update_shelf(user_id, id, &fields)
-        .await?
-        .ok_or(Error::ShelfNotFound(id))?;
-    tx.commit().await?;
-    shelf(row)
-}
+    /// Changes some of the title, description and schema of one of the user's
+    /// shelves.
+    ///
+    /// # Errors
+    /// `ShelfNotFound`, `ShelfArchived`, `Invalid` or `TitleTaken` if the change
+    /// can't be made, `Storage` if the database fails.
+    pub async fn update_shelf(
+        &self,
+        user: &AuthUser,
+        id: Uuid,
+        changes: ShelfChanges,
+    ) -> Result<Shelf, Error> {
+        if changes.title.is_none() && changes.description.is_none() && changes.json_schema.is_none()
+        {
+            return Err(Error::Invalid(
+                "Nothing to change: give a new title, description or json_schema.".to_string(),
+            ));
+        }
+        let title = changes.title.as_deref().map(check_title).transpose()?;
+        let description = changes
+            .description
+            .as_deref()
+            .map(check_description)
+            .transpose()?;
+        let json_schema = changes
+            .json_schema
+            .as_ref()
+            .map(check_json_schema)
+            .transpose()?;
+        let user_id = self.user_id(user).await?;
 
-/// Archives one of the user's shelves: it leaves their list of shelves and
-/// becomes read-only, until unarchived. Archiving an archived shelf does
-/// nothing (e.g. when a call is retried).
-///
-/// # Errors
-/// `ShelfNotFound` if the user has no such shelf, `Storage` if the database
-/// fails.
-pub async fn archive(db: &Db, user: &AuthUser, id: Uuid) -> Result<ShelfSummary, Error> {
-    set_archived(db, user, id, true).await
-}
-
-/// Unarchives one of the user's shelves. Unarchiving an active shelf does
-/// nothing.
-///
-/// # Errors
-/// `ShelfNotFound` if the user has no such shelf, `TitleTaken` if an active
-/// shelf now has its title, `Storage` if the database fails.
-pub async fn unarchive(db: &Db, user: &AuthUser, id: Uuid) -> Result<ShelfSummary, Error> {
-    set_archived(db, user, id, false).await
-}
-
-async fn set_archived(
-    db: &Db,
-    user: &AuthUser,
-    id: Uuid,
-    archived: bool,
-) -> Result<ShelfSummary, Error> {
-    let user_id = user_id(db, user).await?;
-    let mut tx = db.begin().await?;
-    tx.lock_user(user_id).await?;
-    if !archived {
-        // Back among the active shelves: its title must be free there.
+        let mut tx = self.db.begin().await?;
+        tx.lock_user(user_id).await?;
         let current = tx
             .find_shelf(user_id, id)
             .await?
             .ok_or(Error::ShelfNotFound(id))?;
-        check_title_free(&mut tx, user_id, &current.title, Some(id)).await?;
+        if current.archived_at.is_some() {
+            return Err(Error::ShelfArchived(id));
+        }
+        if let Some(title) = title {
+            check_title_free(&mut tx, user_id, title, Some(id)).await?;
+        }
+        // Once shelves have items, a new schema will be checked against all of
+        // them here (specs.md, "Schema migration").
+        let fields = ShelfFields {
+            title: title.unwrap_or(&current.title),
+            description: description.unwrap_or(&current.description),
+            json_schema: json_schema.as_deref().unwrap_or(&current.json_schema),
+        };
+        let row = tx
+            .update_shelf(user_id, id, &fields)
+            .await?
+            .ok_or(Error::ShelfNotFound(id))?;
+        tx.commit().await?;
+        shelf(row)
     }
-    let row = tx
-        .set_shelf_archived(user_id, id, archived)
-        .await?
-        .ok_or(Error::ShelfNotFound(id))?;
-    tx.commit().await?;
-    Ok(summary(row))
-}
 
-/// One of the user's shelves, archived or not.
-///
-/// # Errors
-/// `ShelfNotFound` if the user has no such shelf, `Storage` if the database
-/// fails.
-pub async fn get(db: &Db, user: &AuthUser, id: Uuid) -> Result<Shelf, Error> {
-    let user_id = user_id(db, user).await?;
-    let row = db
-        .find_shelf(user_id, id)
-        .await?
-        .ok_or(Error::ShelfNotFound(id))?;
-    shelf(row)
-}
+    /// Archives one of the user's shelves: it leaves their list of shelves and
+    /// becomes read-only, until unarchived. Archiving an archived shelf does
+    /// nothing (e.g. when a call is retried).
+    ///
+    /// # Errors
+    /// `ShelfNotFound` if the user has no such shelf, `Storage` if the database
+    /// fails.
+    pub async fn archive_shelf(&self, user: &AuthUser, id: Uuid) -> Result<ShelfSummary, Error> {
+        self.set_archived(user, id, true).await
+    }
 
-/// The user's archived shelves, or their active ones, oldest first.
-///
-/// # Errors
-/// `Storage` if the database fails.
-pub async fn list(db: &Db, user: &AuthUser, archived: bool) -> Result<Vec<ShelfSummary>, Error> {
-    let user_id = user_id(db, user).await?;
-    let rows = db.list_shelves(user_id, archived).await?;
-    Ok(rows.into_iter().map(summary).collect())
+    /// Unarchives one of the user's shelves. Unarchiving an active shelf does
+    /// nothing.
+    ///
+    /// # Errors
+    /// `ShelfNotFound` if the user has no such shelf, `TitleTaken` if an active
+    /// shelf now has its title, `Storage` if the database fails.
+    pub async fn unarchive_shelf(&self, user: &AuthUser, id: Uuid) -> Result<ShelfSummary, Error> {
+        self.set_archived(user, id, false).await
+    }
+
+    async fn set_archived(
+        &self,
+        user: &AuthUser,
+        id: Uuid,
+        archived: bool,
+    ) -> Result<ShelfSummary, Error> {
+        let user_id = self.user_id(user).await?;
+        let mut tx = self.db.begin().await?;
+        tx.lock_user(user_id).await?;
+        if !archived {
+            // Back among the active shelves: its title must be free there.
+            let current = tx
+                .find_shelf(user_id, id)
+                .await?
+                .ok_or(Error::ShelfNotFound(id))?;
+            check_title_free(&mut tx, user_id, &current.title, Some(id)).await?;
+        }
+        let row = tx
+            .set_shelf_archived(user_id, id, archived)
+            .await?
+            .ok_or(Error::ShelfNotFound(id))?;
+        tx.commit().await?;
+        Ok(summary(row))
+    }
+
+    /// One of the user's shelves, archived or not.
+    ///
+    /// # Errors
+    /// `ShelfNotFound` if the user has no such shelf, `Storage` if the database
+    /// fails.
+    pub async fn get_shelf(&self, user: &AuthUser, id: Uuid) -> Result<Shelf, Error> {
+        let user_id = self.user_id(user).await?;
+        let row = self
+            .db
+            .find_shelf(user_id, id)
+            .await?
+            .ok_or(Error::ShelfNotFound(id))?;
+        shelf(row)
+    }
+
+    /// The user's archived shelves, or their active ones, oldest first.
+    ///
+    /// # Errors
+    /// `Storage` if the database fails.
+    pub async fn list_shelves(
+        &self,
+        user: &AuthUser,
+        archived: bool,
+    ) -> Result<Vec<ShelfSummary>, Error> {
+        let user_id = self.user_id(user).await?;
+        let rows = self.db.list_shelves(user_id, archived).await?;
+        Ok(rows.into_iter().map(summary).collect())
+    }
 }
 
 /// The title, without the spaces around it.
