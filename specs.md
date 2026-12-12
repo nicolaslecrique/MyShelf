@@ -146,6 +146,7 @@ Monitoring.
 - additional isolation using Row Level Security
 - using blind index for more efficient search in DB
 - using things like rockDB for more optimal get/update of data
+- for mcp, use "nanoid" like "shelf_fhcnjxwshx" instead of uuid for less copy errors and less token from llm
 
 ## Accepted trade-offs
 
