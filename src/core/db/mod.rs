@@ -65,11 +65,10 @@ pub struct Tx {
 }
 
 impl Db {
-    /// Connects, then applies the migrations the database doesn't have yet
-    /// (`migrations/`, embedded in the binary).
+    /// Opens the connection pool. Doesn't touch the schema: see `migrate`.
     ///
     /// # Errors
-    /// Returns an error if the database can't be reached or a migration fails.
+    /// Returns an error if the database can't be reached.
     pub async fn connect(config: &DatabaseConfig) -> anyhow::Result<Self> {
         let pool = PgPoolOptions::new()
             // A Serverless SQL Database caps connections by its size.
@@ -77,11 +76,19 @@ impl Db {
             .connect(config.url.expose_secret())
             .await
             .context("connecting")?;
-        sqlx::migrate!()
-            .run(&pool)
-            .await
-            .context("applying migrations")?;
         Ok(Self { pool })
+    }
+
+    /// Applies the migrations the database doesn't have yet (`migrations/`,
+    /// embedded in the binary).
+    ///
+    /// # Errors
+    /// Returns an error if the database can't be reached or a migration fails.
+    pub async fn migrate(&self) -> anyhow::Result<()> {
+        sqlx::migrate!()
+            .run(&self.pool)
+            .await
+            .context("applying migrations")
     }
 
     /// Starts a transaction.

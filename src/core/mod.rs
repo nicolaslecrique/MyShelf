@@ -75,9 +75,9 @@ impl Core {
     /// # Errors
     /// Returns an error if the database can't be reached or a migration fails.
     pub async fn connect(config: &DatabaseConfig) -> anyhow::Result<Self> {
-        Ok(Self {
-            db: db::Db::connect(config).await?,
-        })
+        let db = db::Db::connect(config).await?;
+        db.migrate().await?;
+        Ok(Self { db })
     }
 
     /// The id of the logged-in user, creating their `MyShelf` account on their
