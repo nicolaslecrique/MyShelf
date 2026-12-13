@@ -5,7 +5,7 @@
 # runtime image below is distroless. cargo-chef pinned, Rust follows 1.x.
 # Trixie (Debian 13), the same Debian as the runtime image: a binary built
 # against a newer glibc than the runtime's may not start. Change both together.
-FROM lukemathwalker/cargo-chef:0.1.78-rust-1-slim-trixie AS chef
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100.0-slim-trixie AS chef
 WORKDIR /app
 
 # Compute the dependency recipe (only changes when Cargo.toml/lock change).
