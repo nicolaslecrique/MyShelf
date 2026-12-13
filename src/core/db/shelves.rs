@@ -5,7 +5,7 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{Db, Error, Tx};
+use super::{Db, Error};
 
 /// A shelf, as stored.
 pub struct ShelfRow {
@@ -164,35 +164,42 @@ impl Db {
         .await
         .map_err(Error::from)
     }
-}
 
-impl Tx {
-    /// Creates a shelf for the user: two inserts, hence a transaction.
+    /// Creates a shelf for the user and returns it.
+    ///
+    /// One statement, so the shelf and its link to the user are created
+    /// together or not at all: a data-modifying `WITH` always runs to
+    /// completion, even though the final `SELECT` doesn't read `link`.
     ///
     /// # Errors
     /// Returns an error if the database can't be reached.
     pub async fn insert_shelf(
-        &mut self,
+        &self,
         user_id: Uuid,
         fields: &ShelfFields<'_>,
     ) -> Result<ShelfRow, Error> {
-        let row = sqlx::query_as!(
+        sqlx::query_as!(
             ShelfRow,
-            "INSERT INTO shelves (title, description, json_schema) VALUES ($1, $2, $3)
-             RETURNING id, title, description, json_schema, created_at, updated_at, archived_at",
+            r#"WITH s AS (
+                   INSERT INTO shelves (title, description, json_schema)
+                   VALUES ($1, $2, $3)
+                   RETURNING id, title, description, json_schema,
+                             created_at, updated_at, archived_at
+               ), link AS (
+                   INSERT INTO user_shelves (user_id, shelf_id)
+                   SELECT $4, id FROM s
+               )
+               SELECT id AS "id!", title AS "title!", description AS "description!",
+                      json_schema AS "json_schema!", created_at AS "created_at!",
+                      updated_at AS "updated_at!", archived_at
+               FROM s"#,
             fields.title,
             fields.description,
             fields.json_schema,
-        )
-        .fetch_one(&mut *self.tx)
-        .await?;
-        sqlx::query!(
-            "INSERT INTO user_shelves (user_id, shelf_id) VALUES ($1, $2)",
             user_id,
-            row.id,
         )
-        .execute(&mut *self.tx)
-        .await?;
-        Ok(row)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(Error::from)
     }
 }

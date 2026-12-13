@@ -1,5 +1,5 @@
 // The PostgreSQL database. This is the only module that talks to it: the core
-// calls the methods of `Db` (and `Tx`) and never writes SQL (see specs.md,
+// calls the methods of `Db` and never writes SQL (see specs.md,
 // "Architecture"). It is private to the core (`core::db`), so the MCP tools
 // and the REST API can't reach the database without going through the core.
 //
@@ -15,7 +15,6 @@ use std::fmt;
 
 use anyhow::Context;
 use secrecy::ExposeSecret;
-use sqlx::Postgres;
 use sqlx::postgres::{PgPool, PgPoolOptions};
 
 use crate::config::DatabaseConfig;
@@ -56,13 +55,6 @@ pub struct Db {
     pool: PgPool,
 }
 
-/// A transaction: what is done through it is saved by `commit`, all at once,
-/// or not at all if it is dropped before. Lets the core make several calls to
-/// the database that must succeed or fail together, without knowing about SQL.
-pub struct Tx {
-    tx: sqlx::Transaction<'static, Postgres>,
-}
-
 impl Db {
     /// Opens the connection pool. Doesn't touch the schema: see `migrate`.
     ///
@@ -88,25 +80,5 @@ impl Db {
             .run(&self.pool)
             .await
             .context("applying migrations")
-    }
-
-    /// Starts a transaction.
-    ///
-    /// # Errors
-    /// Returns an error if the database can't be reached.
-    pub async fn begin(&self) -> Result<Tx, Error> {
-        Ok(Tx {
-            tx: self.pool.begin().await?,
-        })
-    }
-}
-
-impl Tx {
-    /// Saves what was done in the transaction.
-    ///
-    /// # Errors
-    /// Returns an error if the database can't be reached.
-    pub async fn commit(self) -> Result<(), Error> {
-        Ok(self.tx.commit().await?)
     }
 }

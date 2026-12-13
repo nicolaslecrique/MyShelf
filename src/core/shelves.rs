@@ -6,9 +6,9 @@
 //   apart), a description, and a JSON Schema describing an object,
 // - an archived shelf is read-only, and out of the user's list of shelves.
 //
-// AI apps send several requests at once: each change is a single statement
-// (or, to create a shelf, one transaction), so that two at once can't undo
-// each other's changes, or change a shelf just archived.
+// AI apps send several requests at once: each change is a single statement,
+// so that two at once can't undo each other's changes, or change a shelf just
+// archived.
 
 use jsonschema::PatternOptions;
 use serde_json::Value;
@@ -81,14 +81,12 @@ impl Core {
         let json_schema = check_json_schema(&new.json_schema)?;
         let user_id = self.user_id(user).await?;
 
-        let mut tx = self.db.begin().await?;
         let fields = ShelfFields {
             title,
             description,
             json_schema: &json_schema,
         };
-        let row = tx.insert_shelf(user_id, &fields).await?;
-        tx.commit().await?;
+        let row = self.db.insert_shelf(user_id, &fields).await?;
         shelf(row)
     }
 
