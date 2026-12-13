@@ -102,23 +102,19 @@ impl Core {
         id: Uuid,
         changes: ShelfChanges,
     ) -> Result<Shelf, Error> {
-        if changes.title.is_none() && changes.description.is_none() && changes.json_schema.is_none()
-        {
+        let ShelfChanges {
+            title,
+            description,
+            json_schema,
+        } = changes;
+        if title.is_none() && description.is_none() && json_schema.is_none() {
             return Err(Error::Invalid(
                 "Nothing to change: give a new title, description or json_schema.".to_string(),
             ));
         }
-        let title = changes.title.as_deref().map(check_title).transpose()?;
-        let description = changes
-            .description
-            .as_deref()
-            .map(check_description)
-            .transpose()?;
-        let json_schema = changes
-            .json_schema
-            .as_ref()
-            .map(check_json_schema)
-            .transpose()?;
+        let title = title.as_deref().map(check_title).transpose()?;
+        let description = description.as_deref().map(check_description).transpose()?;
+        let json_schema = json_schema.as_ref().map(check_json_schema).transpose()?;
         let user_id = self.user_id(user).await?;
 
         // Once shelves have items, a new schema will be checked against all of
