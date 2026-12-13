@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use super::{Db, Error, Tx};
+use super::{Db, Error};
 
 impl Db {
     /// The id of the user who logs in with the account `subject` at the
@@ -57,26 +57,5 @@ impl Db {
             tx.commit().await?;
         }
         Ok(user_id)
-    }
-}
-
-impl Tx {
-    /// Makes the other transactions that call this for the same user wait
-    /// until this one ends. Taken first by every change to a user's shelves,
-    /// so that their checks (e.g. "no other shelf has this title") still hold
-    /// when the change is saved.
-    ///
-    /// # Errors
-    /// Returns an error if the database can't be reached.
-    pub async fn lock_user(&mut self, user_id: Uuid) -> Result<(), Error> {
-        // `NO KEY UPDATE`: the weakest row lock that excludes itself. It still
-        // lets other transactions insert rows referencing the user.
-        sqlx::query_scalar!(
-            "SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE",
-            user_id
-        )
-        .fetch_one(&mut *self.tx)
-        .await?;
-        Ok(())
     }
 }

@@ -252,38 +252,6 @@ async fn archived_shelves_are_read_only_until_unarchived(db: PgPool) {
     assert_eq!(ok(&client, "update_shelf", rename).await["title"], "Films");
 }
 
-/// Two active shelves can't have the same title (ignoring case and spaces
-/// around it), so an AI doesn't create a second "Movies" by mistake.
-#[sqlx::test(migrations = false)]
-async fn active_shelves_have_unique_titles(db: PgPool) {
-    let provider = FakeProvider::start().await;
-    let server = TestServer::start(&provider, &db).await;
-    let client = server.connect(&provider).await;
-    let movies = create(&client, "Movies").await;
-    let movies_id = movies["id"].as_str().unwrap();
-    let taken = r#"There is already an active shelf titled "Movies"."#;
-
-    let again = json!({ "title": " movies ", "description": "", "json_schema": movies_schema() });
-    assert_eq!(refused(&client, "create_shelf", again).await, taken);
-    let books = create(&client, "Books").await;
-    let rename_books = json!({ "id": books["id"], "title": "MOVIES" });
-    assert_eq!(refused(&client, "update_shelf", rename_books).await, taken);
-    // A shelf can change the case of its own title.
-    let rename_movies = json!({ "id": movies_id, "title": "movies" });
-    assert_eq!(
-        ok(&client, "update_shelf", rename_movies).await["title"],
-        "movies"
-    );
-
-    // Archived shelves don't count, until they are unarchived.
-    ok(&client, "archive_shelf", json!({ "id": movies_id })).await;
-    create(&client, "Movies").await;
-    assert_eq!(
-        refused(&client, "unarchive_shelf", json!({ "id": movies_id })).await,
-        taken
-    );
-}
-
 /// What the tools refuse to store, and why, in words the AI can act on.
 #[sqlx::test(migrations = false)]
 async fn invalid_shelves_are_refused(db: PgPool) {
@@ -409,9 +377,6 @@ async fn users_only_reach_their_own_shelves(db: PgPool) {
     ] {
         assert_eq!(refused(&bob, tool, arguments).await, not_found, "{tool}");
     }
-    // Titles are unique per user only.
-    create(&bob, "Movies").await;
-
     assert_eq!(ok(&alice, "get_shelf", json!({ "id": id })).await, shelf);
     let unknown = uuid::Uuid::nil();
     assert_eq!(
@@ -420,31 +385,34 @@ async fn users_only_reach_their_own_shelves(db: PgPool) {
     );
 }
 
-/// AI apps send several requests at once: only one of several identical
-/// `create_shelf` calls can create the shelf.
+/// AI apps send several requests at once: updates of different fields of a
+/// shelf, sent together, each keep what the others changed.
 #[sqlx::test(migrations = false)]
-async fn concurrent_creates_of_a_title_make_one_shelf(db: PgPool) {
+async fn concurrent_updates_keep_each_others_changes(db: PgPool) {
     let provider = FakeProvider::start().await;
     let server = TestServer::start(&provider, &db).await;
     let client = server.connect(&provider).await;
+    let shelf = create(&client, "Movies").await;
+    let id = shelf["id"].as_str().unwrap();
 
-    let mut calls = tokio::task::JoinSet::new();
-    for _ in 0..10 {
-        let peer = client.peer().clone();
-        calls.spawn(async move {
-            let arguments =
-                json!({ "title": "Movies", "description": "", "json_schema": movies_schema() });
-            call(&peer, "create_shelf", arguments).await
-        });
+    for round in 0..10 {
+        let title = format!("Movies {round}");
+        let description = format!("Round {round}");
+        let mut calls = tokio::task::JoinSet::new();
+        for arguments in [
+            json!({ "id": id, "title": title }),
+            json!({ "id": id, "description": description }),
+        ] {
+            let peer = client.peer().clone();
+            calls.spawn(async move { call(&peer, "update_shelf", arguments).await });
+        }
+        for result in calls.join_all().await {
+            assert_eq!(result.is_error, Some(false));
+        }
+        let read = ok(&client, "get_shelf", json!({ "id": id })).await;
+        assert_eq!(read["title"], title.as_str());
+        assert_eq!(read["description"], description.as_str());
     }
-    let created = calls
-        .join_all()
-        .await
-        .iter()
-        .filter(|result| result.is_error == Some(false))
-        .count();
-    assert_eq!(created, 1);
-    assert_eq!(count(&db, "SELECT count(*) FROM shelves").await, 1);
 }
 
 /// When the database is down, shelf tools say so to the AI (a tool error),

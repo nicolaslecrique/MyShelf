@@ -23,7 +23,7 @@ use crate::config::DatabaseConfig;
 mod shelves;
 mod users;
 
-pub use shelves::{ShelfFields, ShelfRow, ShelfSummaryRow};
+pub use shelves::{ShelfFieldChanges, ShelfFields, ShelfRow, ShelfSummaryRow};
 
 /// A failed database call. The core only reports it as a storage failure,
 /// and logs its cause (`source`), without knowing sqlx.
@@ -58,8 +58,7 @@ pub struct Db {
 
 /// A transaction: what is done through it is saved by `commit`, all at once,
 /// or not at all if it is dropped before. Lets the core make several calls to
-/// the database that must not interleave with another request's (see
-/// `lock_user`), without knowing about SQL.
+/// the database that must succeed or fail together, without knowing about SQL.
 pub struct Tx {
     tx: sqlx::Transaction<'static, Postgres>,
 }

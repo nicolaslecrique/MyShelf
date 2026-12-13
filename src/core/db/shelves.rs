@@ -2,7 +2,6 @@
 // reached through its user's row there: that is how every query below keeps
 // to the user's own shelves.
 
-use sqlx::PgExecutor;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -38,47 +37,13 @@ pub struct ShelfFields<'a> {
     pub json_schema: &'a str,
 }
 
-// Reads are written once, for any executor: the pool (`Db`) or a transaction
-// (`Tx`).
-
-async fn find_shelf<'e>(
-    executor: impl PgExecutor<'e>,
-    user_id: Uuid,
-    shelf_id: Uuid,
-) -> Result<Option<ShelfRow>, Error> {
-    sqlx::query_as!(
-        ShelfRow,
-        "SELECT s.id, s.title, s.description, s.json_schema,
-                s.created_at, s.updated_at, s.archived_at
-         FROM user_shelves us JOIN shelves s ON s.id = us.shelf_id
-         WHERE us.user_id = $1 AND us.shelf_id = $2",
-        user_id,
-        shelf_id,
-    )
-    .fetch_optional(executor)
-    .await
-    .map_err(Error::from)
-}
-
-async fn list_shelves<'e>(
-    executor: impl PgExecutor<'e>,
-    user_id: Uuid,
-    archived: bool,
-) -> Result<Vec<ShelfSummaryRow>, Error> {
-    // Ids are `uuidv7()`s: ordering by id lists the oldest shelves first.
-    sqlx::query_as!(
-        ShelfSummaryRow,
-        "SELECT s.id, s.title, s.description,
-                s.created_at, s.updated_at, s.archived_at
-         FROM user_shelves us JOIN shelves s ON s.id = us.shelf_id
-         WHERE us.user_id = $1 AND (s.archived_at IS NOT NULL) = $2
-         ORDER BY s.id",
-        user_id,
-        archived,
-    )
-    .fetch_all(executor)
-    .await
-    .map_err(Error::from)
+/// Changes to what a user set on a shelf, ready to store: what is `None`
+/// stays as it is.
+pub struct ShelfFieldChanges<'a> {
+    pub title: Option<&'a str>,
+    pub description: Option<&'a str>,
+    /// JSON text.
+    pub json_schema: Option<&'a str>,
 }
 
 impl Db {
@@ -91,7 +56,18 @@ impl Db {
         user_id: Uuid,
         shelf_id: Uuid,
     ) -> Result<Option<ShelfRow>, Error> {
-        find_shelf(&self.pool, user_id, shelf_id).await
+        sqlx::query_as!(
+            ShelfRow,
+            "SELECT s.id, s.title, s.description, s.json_schema,
+                    s.created_at, s.updated_at, s.archived_at
+             FROM user_shelves us JOIN shelves s ON s.id = us.shelf_id
+             WHERE us.user_id = $1 AND us.shelf_id = $2",
+            user_id,
+            shelf_id,
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(Error::from)
     }
 
     /// The user's archived shelves, or their other (active) shelves, oldest
@@ -104,36 +80,94 @@ impl Db {
         user_id: Uuid,
         archived: bool,
     ) -> Result<Vec<ShelfSummaryRow>, Error> {
-        list_shelves(&self.pool, user_id, archived).await
+        // Ids are `uuidv7()`s: ordering by id lists the oldest shelves first.
+        sqlx::query_as!(
+            ShelfSummaryRow,
+            "SELECT s.id, s.title, s.description,
+                    s.created_at, s.updated_at, s.archived_at
+             FROM user_shelves us JOIN shelves s ON s.id = us.shelf_id
+             WHERE us.user_id = $1 AND (s.archived_at IS NOT NULL) = $2
+             ORDER BY s.id",
+            user_id,
+            archived,
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(Error::from)
+    }
+
+    /// Changes some of the title, description and schema of the user's shelf,
+    /// if it is active, and returns it, or `None` if they have no such active
+    /// shelf.
+    ///
+    /// One statement: Postgres locks the row while it runs, so two changes at
+    /// once each keep what the other changed, and none can slip in after an
+    /// archive.
+    ///
+    /// # Errors
+    /// Returns an error if the database can't be reached.
+    pub async fn update_active_shelf(
+        &self,
+        user_id: Uuid,
+        shelf_id: Uuid,
+        changes: &ShelfFieldChanges<'_>,
+    ) -> Result<Option<ShelfRow>, Error> {
+        sqlx::query_as!(
+            ShelfRow,
+            r#"UPDATE shelves s
+               SET title = coalesce($3, s.title),
+                   description = coalesce($4, s.description),
+                   json_schema = coalesce($5, s.json_schema),
+                   updated_at = now()
+               FROM user_shelves us
+               WHERE us.user_id = $1 AND us.shelf_id = $2 AND s.id = us.shelf_id
+                 AND s.archived_at IS NULL
+               RETURNING s.id, s.title, s.description, s.json_schema,
+                         s.created_at, s.updated_at, s.archived_at"#,
+            user_id,
+            shelf_id,
+            changes.title,
+            changes.description,
+            changes.json_schema,
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(Error::from)
+    }
+
+    /// Archives the user's shelf or unarchives it, and returns it, or `None`
+    /// if they have no shelf with this id. An archived shelf keeps the time it
+    /// was first archived. Leaves `updated_at` alone: it tells when the
+    /// shelf's content last changed.
+    ///
+    /// # Errors
+    /// Returns an error if the database can't be reached.
+    pub async fn set_shelf_archived(
+        &self,
+        user_id: Uuid,
+        shelf_id: Uuid,
+        archived: bool,
+    ) -> Result<Option<ShelfSummaryRow>, Error> {
+        sqlx::query_as!(
+            ShelfSummaryRow,
+            r#"UPDATE shelves s
+               SET archived_at = CASE WHEN $3::boolean THEN coalesce(s.archived_at, now()) END
+               FROM user_shelves us
+               WHERE us.user_id = $1 AND us.shelf_id = $2 AND s.id = us.shelf_id
+               RETURNING s.id, s.title, s.description,
+                         s.created_at, s.updated_at, s.archived_at"#,
+            user_id,
+            shelf_id,
+            archived,
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(Error::from)
     }
 }
 
 impl Tx {
-    /// Like [`Db::find_shelf`], in this transaction.
-    ///
-    /// # Errors
-    /// Returns an error if the database can't be reached.
-    pub async fn find_shelf(
-        &mut self,
-        user_id: Uuid,
-        shelf_id: Uuid,
-    ) -> Result<Option<ShelfRow>, Error> {
-        find_shelf(&mut *self.tx, user_id, shelf_id).await
-    }
-
-    /// Like [`Db::list_shelves`], in this transaction.
-    ///
-    /// # Errors
-    /// Returns an error if the database can't be reached.
-    pub async fn list_shelves(
-        &mut self,
-        user_id: Uuid,
-        archived: bool,
-    ) -> Result<Vec<ShelfSummaryRow>, Error> {
-        list_shelves(&mut *self.tx, user_id, archived).await
-    }
-
-    /// Creates a shelf for the user.
+    /// Creates a shelf for the user: two inserts, hence a transaction.
     ///
     /// # Errors
     /// Returns an error if the database can't be reached.
@@ -160,65 +194,5 @@ impl Tx {
         .execute(&mut *self.tx)
         .await?;
         Ok(row)
-    }
-
-    /// Replaces the title, description and schema of the user's shelf, and
-    /// returns it, or `None` if they have no shelf with this id.
-    ///
-    /// # Errors
-    /// Returns an error if the database can't be reached.
-    pub async fn update_shelf(
-        &mut self,
-        user_id: Uuid,
-        shelf_id: Uuid,
-        fields: &ShelfFields<'_>,
-    ) -> Result<Option<ShelfRow>, Error> {
-        sqlx::query_as!(
-            ShelfRow,
-            r#"UPDATE shelves s
-               SET title = $3, description = $4, json_schema = $5, updated_at = now()
-               FROM user_shelves us
-               WHERE us.user_id = $1 AND us.shelf_id = $2 AND s.id = us.shelf_id
-               RETURNING s.id, s.title, s.description, s.json_schema,
-                         s.created_at, s.updated_at, s.archived_at"#,
-            user_id,
-            shelf_id,
-            fields.title,
-            fields.description,
-            fields.json_schema,
-        )
-        .fetch_optional(&mut *self.tx)
-        .await
-        .map_err(Error::from)
-    }
-
-    /// Archives the user's shelf or unarchives it, and returns it, or `None`
-    /// if they have no shelf with this id. An archived shelf keeps the time it
-    /// was first archived. Leaves `updated_at` alone: it tells when the
-    /// shelf's content last changed.
-    ///
-    /// # Errors
-    /// Returns an error if the database can't be reached.
-    pub async fn set_shelf_archived(
-        &mut self,
-        user_id: Uuid,
-        shelf_id: Uuid,
-        archived: bool,
-    ) -> Result<Option<ShelfSummaryRow>, Error> {
-        sqlx::query_as!(
-            ShelfSummaryRow,
-            r#"UPDATE shelves s
-               SET archived_at = CASE WHEN $3::boolean THEN coalesce(s.archived_at, now()) END
-               FROM user_shelves us
-               WHERE us.user_id = $1 AND us.shelf_id = $2 AND s.id = us.shelf_id
-               RETURNING s.id, s.title, s.description,
-                         s.created_at, s.updated_at, s.archived_at"#,
-            user_id,
-            shelf_id,
-            archived,
-        )
-        .fetch_optional(&mut *self.tx)
-        .await
-        .map_err(Error::from)
     }
 }

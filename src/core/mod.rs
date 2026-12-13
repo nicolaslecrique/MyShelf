@@ -34,9 +34,6 @@ pub enum Error {
     ShelfNotFound(Uuid),
     /// The shelf is archived, so it can't be changed.
     ShelfArchived(Uuid),
-    /// Another of the user's active shelves has this title (the title of
-    /// that shelf, which may differ in case).
-    TitleTaken(String),
     /// A value sent is not acceptable; says which and why.
     Invalid(String),
     /// The database failed. The cause is for the logs only: it is of no use
@@ -52,9 +49,6 @@ impl fmt::Display for Error {
                 f,
                 "Shelf {id} is archived, so it can't be changed: unarchive it first."
             ),
-            Self::TitleTaken(title) => {
-                write!(f, "There is already an active shelf titled {title:?}.")
-            }
             Self::Invalid(reason) => f.write_str(reason),
             Self::Storage(_) => {
                 f.write_str("MyShelf's storage is unavailable right now, try again later.")

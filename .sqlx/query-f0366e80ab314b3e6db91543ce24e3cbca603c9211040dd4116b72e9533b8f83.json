@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id, s.title, s.description,\n                s.created_at, s.updated_at, s.archived_at\n         FROM user_shelves us JOIN shelves s ON s.id = us.shelf_id\n         WHERE us.user_id = $1 AND (s.archived_at IS NOT NULL) = $2\n         ORDER BY s.id",
+  "query": "UPDATE shelves s\n               SET title = coalesce($3, s.title),\n                   description = coalesce($4, s.description),\n                   json_schema = coalesce($5, s.json_schema),\n                   updated_at = now()\n               FROM user_shelves us\n               WHERE us.user_id = $1 AND us.shelf_id = $2 AND s.id = us.shelf_id\n                 AND s.archived_at IS NULL\n               RETURNING s.id, s.title, s.description, s.json_schema,\n                         s.created_at, s.updated_at, s.archived_at",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "json_schema",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "shelves",
+            "name": "json_schema"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "archived_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -73,7 +84,10 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Bool"
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
       ]
     },
     "nullable": [
@@ -82,8 +96,9 @@
       false,
       false,
       false,
+      false,
       true
     ]
   },
-  "hash": "35d228fbefd60284e8ce587e5ccd4dc4920e5c98c2b97bab98cd4daab10b2ef9"
+  "hash": "f0366e80ab314b3e6db91543ce24e3cbca603c9211040dd4116b72e9533b8f83"
 }

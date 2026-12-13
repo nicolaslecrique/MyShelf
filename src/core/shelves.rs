@@ -2,19 +2,20 @@
 // That structure is a JSON Schema, which every item of the shelf follows.
 //
 // The rules:
-// - a shelf has a title, unique (ignoring case) among the user's active
-//   shelves, a description, and a JSON Schema describing an object,
-// - an archived shelf is read-only, and out of the user's list of shelves,
-// - every change locks the user's shelves (`Tx::lock_user`) for the time of
-//   its checks and its write, so that two requests at once (AI apps send
-//   several) can't both pass a check that only one of them would.
+// - a shelf has a title (several shelves may share one: the id tells them
+//   apart), a description, and a JSON Schema describing an object,
+// - an archived shelf is read-only, and out of the user's list of shelves.
+//
+// AI apps send several requests at once: each change is a single statement
+// (or, to create a shelf, one transaction), so that two at once can't undo
+// each other's changes, or change a shelf just archived.
 
 use jsonschema::PatternOptions;
 use serde_json::Value;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::db::{ShelfFields, ShelfRow, ShelfSummaryRow, Tx};
+use super::db::{ShelfFieldChanges, ShelfFields, ShelfRow, ShelfSummaryRow};
 use super::{Core, Error};
 use crate::auth::AuthUser;
 
@@ -73,8 +74,7 @@ impl Core {
     /// Creates a shelf for the user.
     ///
     /// # Errors
-    /// `Invalid` or `TitleTaken` if the shelf breaks a rule, `Storage` if the
-    /// database fails.
+    /// `Invalid` if the shelf breaks a rule, `Storage` if the database fails.
     pub async fn create_shelf(&self, user: &AuthUser, new: NewShelf) -> Result<Shelf, Error> {
         let title = check_title(&new.title)?;
         let description = check_description(&new.description)?;
@@ -82,8 +82,6 @@ impl Core {
         let user_id = self.user_id(user).await?;
 
         let mut tx = self.db.begin().await?;
-        tx.lock_user(user_id).await?;
-        check_title_free(&mut tx, user_id, title, None).await?;
         let fields = ShelfFields {
             title,
             description,
@@ -98,8 +96,8 @@ impl Core {
     /// shelves.
     ///
     /// # Errors
-    /// `ShelfNotFound`, `ShelfArchived`, `Invalid` or `TitleTaken` if the change
-    /// can't be made, `Storage` if the database fails.
+    /// `ShelfNotFound`, `ShelfArchived` or `Invalid` if the change can't be
+    /// made, `Storage` if the database fails.
     pub async fn update_shelf(
         &self,
         user: &AuthUser,
@@ -125,31 +123,23 @@ impl Core {
             .transpose()?;
         let user_id = self.user_id(user).await?;
 
-        let mut tx = self.db.begin().await?;
-        tx.lock_user(user_id).await?;
-        let current = tx
-            .find_shelf(user_id, id)
-            .await?
-            .ok_or(Error::ShelfNotFound(id))?;
-        if current.archived_at.is_some() {
-            return Err(Error::ShelfArchived(id));
-        }
-        if let Some(title) = title {
-            check_title_free(&mut tx, user_id, title, Some(id)).await?;
-        }
         // Once shelves have items, a new schema will be checked against all of
-        // them here (specs.md, "Schema migration").
-        let fields = ShelfFields {
-            title: title.unwrap_or(&current.title),
-            description: description.unwrap_or(&current.description),
-            json_schema: json_schema.as_deref().unwrap_or(&current.json_schema),
+        // them, with the shelf locked meanwhile (specs.md, "Schema migration").
+        let changes = ShelfFieldChanges {
+            title,
+            description,
+            json_schema: json_schema.as_deref(),
         };
-        let row = tx
-            .update_shelf(user_id, id, &fields)
-            .await?
-            .ok_or(Error::ShelfNotFound(id))?;
-        tx.commit().await?;
-        shelf(row)
+        if let Some(row) = self.db.update_active_shelf(user_id, id, &changes).await? {
+            return shelf(row);
+        }
+        // No active shelf with this id: say whether it is archived or missing.
+        // (If it was unarchived in between, it was archived when the update
+        // ran.)
+        match self.db.find_shelf(user_id, id).await? {
+            Some(_) => Err(Error::ShelfArchived(id)),
+            None => Err(Error::ShelfNotFound(id)),
+        }
     }
 
     /// Archives one of the user's shelves: it leaves their list of shelves and
@@ -167,8 +157,8 @@ impl Core {
     /// nothing.
     ///
     /// # Errors
-    /// `ShelfNotFound` if the user has no such shelf, `TitleTaken` if an active
-    /// shelf now has its title, `Storage` if the database fails.
+    /// `ShelfNotFound` if the user has no such shelf, `Storage` if the database
+    /// fails.
     pub async fn unarchive_shelf(&self, user: &AuthUser, id: Uuid) -> Result<ShelfSummary, Error> {
         self.set_archived(user, id, false).await
     }
@@ -180,21 +170,11 @@ impl Core {
         archived: bool,
     ) -> Result<ShelfSummary, Error> {
         let user_id = self.user_id(user).await?;
-        let mut tx = self.db.begin().await?;
-        tx.lock_user(user_id).await?;
-        if !archived {
-            // Back among the active shelves: its title must be free there.
-            let current = tx
-                .find_shelf(user_id, id)
-                .await?
-                .ok_or(Error::ShelfNotFound(id))?;
-            check_title_free(&mut tx, user_id, &current.title, Some(id)).await?;
-        }
-        let row = tx
+        let row = self
+            .db
             .set_shelf_archived(user_id, id, archived)
             .await?
             .ok_or(Error::ShelfNotFound(id))?;
-        tx.commit().await?;
         Ok(summary(row))
     }
 
@@ -294,25 +274,6 @@ fn check_json_schema(schema: &Value) -> Result<String, Error> {
             ))
         })?;
     Ok(json)
-}
-
-/// Fails with `TitleTaken` if one of the user's active shelves, other than
-/// `shelf_id`, has this title, ignoring case.
-async fn check_title_free(
-    tx: &mut Tx,
-    user_id: Uuid,
-    title: &str,
-    shelf_id: Option<Uuid>,
-) -> Result<(), Error> {
-    let title = title.to_lowercase();
-    let active = tx.list_shelves(user_id, false).await?;
-    match active
-        .into_iter()
-        .find(|other| Some(other.id) != shelf_id && other.title.to_lowercase() == title)
-    {
-        Some(other) => Err(Error::TitleTaken(other.title)),
-        None => Ok(()),
-    }
 }
 
 fn shelf(row: ShelfRow) -> Result<Shelf, Error> {

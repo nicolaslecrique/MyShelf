@@ -35,8 +35,7 @@ pub struct MyShelf {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CreateShelf {
-    /// Short name of the kind of items stored, e.g. "Movies". Unique among the
-    /// user's active shelves.
+    /// Short name of the kind of items stored, e.g. "Movies".
     title: String,
     /// What the shelf holds and what it is for, e.g. "Movies I watched or want
     /// to watch". Helps pick the right shelf later.

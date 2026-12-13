@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE shelves s\n               SET title = $3, description = $4, json_schema = $5, updated_at = now()\n               FROM user_shelves us\n               WHERE us.user_id = $1 AND us.shelf_id = $2 AND s.id = us.shelf_id\n               RETURNING s.id, s.title, s.description, s.json_schema,\n                         s.created_at, s.updated_at, s.archived_at",
+  "query": "SELECT s.id, s.title, s.description,\n                    s.created_at, s.updated_at, s.archived_at\n             FROM user_shelves us JOIN shelves s ON s.id = us.shelf_id\n             WHERE us.user_id = $1 AND (s.archived_at IS NOT NULL) = $2\n             ORDER BY s.id",
   "describe": {
     "columns": [
       {
@@ -38,17 +38,6 @@
       },
       {
         "ordinal": 3,
-        "name": "json_schema",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "shelves",
-            "name": "json_schema"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -59,7 +48,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -70,7 +59,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "archived_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -84,10 +73,7 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Text",
-        "Text",
-        "Text"
+        "Bool"
       ]
     },
     "nullable": [
@@ -96,9 +82,8 @@
       false,
       false,
       false,
-      false,
       true
     ]
   },
-  "hash": "3a10e7ac2624c9de272e32b6b7906cd03661aed087aade3e032fb40a0d2f8ff1"
+  "hash": "46e0414c21656690638ed589c0e27aff73ae8b7aecc5e3b64c9868aa0eb3f52e"
 }
