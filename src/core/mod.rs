@@ -15,6 +15,7 @@ use crate::config::DatabaseConfig;
 
 // Private: only the core (this module and its children) can use the database.
 mod db;
+pub mod schema;
 pub mod shelves;
 
 /// The business logic, with what it needs to run (the database). Cheap to
