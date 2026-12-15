@@ -48,12 +48,12 @@ async fn refused(peer: &Peer<RoleClient>, tool: &'static str, arguments: Value) 
 }
 
 /// Creates a shelf, which must succeed, and returns it.
-async fn create(peer: &Peer<RoleClient>, title: &str) -> Value {
+async fn create(peer: &Peer<RoleClient>, name: &str) -> Value {
     ok(
         peer,
         "create_shelf",
         json!({
-            "title": title,
+            "name": name,
             "description": "Movies I want to watch",
             "json_schema": movies_schema(),
         }),
@@ -112,14 +112,14 @@ async fn created_shelves_can_be_listed_and_read(db: PgPool) {
         &client,
         "create_shelf",
         json!({
-            "title": "  Movies to watch ",
+            "name": "  Movies to watch ",
             "description": "Movies I want to watch",
             "json_schema": movies_schema(),
         }),
     )
     .await;
     let id = shelf["id"].as_str().unwrap();
-    assert_eq!(shelf["title"], "Movies to watch", "trimmed");
+    assert_eq!(shelf["name"], "Movies to watch", "trimmed");
     assert_eq!(shelf["description"], "Movies I want to watch");
     assert_eq!(shelf["json_schema"], movies_schema());
     // `==` on JSON objects ignores the order of their keys: check it here.
@@ -160,10 +160,10 @@ async fn updates_change_only_what_is_given(db: PgPool) {
     let renamed = ok(
         &client,
         "update_shelf",
-        json!({ "id": id, "title": "Movies" }),
+        json!({ "id": id, "name": "Movies" }),
     )
     .await;
-    assert_eq!(renamed["title"], "Movies");
+    assert_eq!(renamed["name"], "Movies");
     assert_eq!(renamed["description"], shelf["description"]);
     assert_eq!(renamed["json_schema"], shelf["json_schema"]);
     let (before, after) = (&shelf["metadata"], &renamed["metadata"]);
@@ -178,26 +178,26 @@ async fn updates_change_only_what_is_given(db: PgPool) {
         json!({ "id": id, "json_schema": schema, "description": "All movies" }),
     )
     .await;
-    assert_eq!(updated["title"], "Movies");
+    assert_eq!(updated["name"], "Movies");
     assert_eq!(updated["description"], "All movies");
     assert_eq!(updated["json_schema"], schema);
     assert_eq!(ok(&client, "get_shelf", json!({ "id": id })).await, updated);
 
     // Nothing to change (`null` counts as left out).
-    let nothing = "Nothing to change: give a new title, description or json_schema.";
+    let nothing = "Nothing to change: give a new name, description or json_schema.";
     assert_eq!(
         refused(&client, "update_shelf", json!({ "id": id })).await,
         nothing
     );
     assert_eq!(
-        refused(&client, "update_shelf", json!({ "id": id, "title": null })).await,
+        refused(&client, "update_shelf", json!({ "id": id, "name": null })).await,
         nothing
     );
     // A misspelled parameter is refused, not ignored, and the AI is told
     // which one.
-    let misspelled = json!({ "id": id, "name": "Films" });
+    let misspelled = json!({ "id": id, "title": "Films" });
     let message = refused(&client, "update_shelf", misspelled).await;
-    assert!(message.contains("unknown field `name`"), "{message}");
+    assert!(message.contains("unknown field `title`"), "{message}");
 }
 
 /// An archived shelf leaves the list of shelves and is read-only, until it is
@@ -209,7 +209,7 @@ async fn archived_shelves_are_read_only_until_unarchived(db: PgPool) {
     let client = server.connect(&provider).await;
     let shelf = create(&client, "Movies").await;
     let id = shelf["id"].as_str().unwrap();
-    let rename = json!({ "id": id, "title": "Films" });
+    let rename = json!({ "id": id, "name": "Films" });
 
     let archived = ok(&client, "archive_shelf", json!({ "id": id })).await;
     let archived_at = &archived["metadata"]["archived_at"];
@@ -249,7 +249,7 @@ async fn archived_shelves_are_read_only_until_unarchived(db: PgPool) {
         ok(&client, "unarchive_shelf", json!({ "id": id })).await,
         unarchived
     );
-    assert_eq!(ok(&client, "update_shelf", rename).await["title"], "Films");
+    assert_eq!(ok(&client, "update_shelf", rename).await["name"], "Films");
 }
 
 /// What the tools refuse to store, and why, in words the AI can act on.
@@ -258,7 +258,7 @@ async fn invalid_shelves_are_refused(db: PgPool) {
     let provider = FakeProvider::start().await;
     let server = TestServer::start(&provider, &db).await;
     let client = server.connect(&provider).await;
-    let valid = json!({ "title": "Movies", "description": "", "json_schema": movies_schema() });
+    let valid = json!({ "name": "Movies", "description": "", "json_schema": movies_schema() });
     let with = |field: &str, value: Value| {
         let mut arguments = valid.clone();
         arguments[field] = value;
@@ -268,10 +268,10 @@ async fn invalid_shelves_are_refused(db: PgPool) {
     let not_an_object = r#"The json_schema must describe an object, each item being one: its root needs "type": "object"."#;
 
     let cases = [
-        (with("title", json!(" \n ")), "The title can't be empty."),
+        (with("name", json!(" \n ")), "The name can't be empty."),
         (
-            with("title", json!("a".repeat(201))),
-            "The title is too long: 201 characters, the maximum is 200.",
+            with("name", json!("a".repeat(201))),
+            "The name is too long: 201 characters, the maximum is 200.",
         ),
         (
             with("description", json!("é".repeat(2001))),
@@ -371,7 +371,7 @@ async fn users_only_reach_their_own_shelves(db: PgPool) {
     );
     for (tool, arguments) in [
         ("get_shelf", json!({ "id": id })),
-        ("update_shelf", json!({ "id": id, "title": "Mine" })),
+        ("update_shelf", json!({ "id": id, "name": "Mine" })),
         ("archive_shelf", json!({ "id": id })),
         ("unarchive_shelf", json!({ "id": id })),
     ] {
@@ -396,11 +396,11 @@ async fn concurrent_updates_keep_each_others_changes(db: PgPool) {
     let id = shelf["id"].as_str().unwrap();
 
     for round in 0..10 {
-        let title = format!("Movies {round}");
+        let name = format!("Movies {round}");
         let description = format!("Round {round}");
         let mut calls = tokio::task::JoinSet::new();
         for arguments in [
-            json!({ "id": id, "title": title }),
+            json!({ "id": id, "name": name }),
             json!({ "id": id, "description": description }),
         ] {
             let peer = client.peer().clone();
@@ -410,7 +410,7 @@ async fn concurrent_updates_keep_each_others_changes(db: PgPool) {
             assert_eq!(result.is_error, Some(false));
         }
         let read = ok(&client, "get_shelf", json!({ "id": id })).await;
-        assert_eq!(read["title"], title.as_str());
+        assert_eq!(read["name"], name.as_str());
         assert_eq!(read["description"], description.as_str());
     }
 }

@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH s AS (\n                   INSERT INTO shelves (title, description, json_schema)\n                   VALUES ($1, $2, $3)\n                   RETURNING id, title, description, json_schema,\n                             created_at, updated_at, archived_at\n               ), link AS (\n                   INSERT INTO user_shelves (user_id, shelf_id)\n                   SELECT $4, id FROM s\n               )\n               SELECT id AS \"id!\", title AS \"title!\", description AS \"description!\",\n                      json_schema AS \"json_schema!\", created_at AS \"created_at!\",\n                      updated_at AS \"updated_at!\", archived_at\n               FROM s",
+  "query": "UPDATE shelves s\n               SET archived_at = CASE WHEN $3::boolean THEN coalesce(s.archived_at, now()) END\n               FROM user_shelves us\n               WHERE us.user_id = $1 AND us.shelf_id = $2 AND s.id = us.shelf_id\n               RETURNING s.id, s.name, s.description,\n                         s.created_at, s.updated_at, s.archived_at",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id!",
+        "name": "id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -16,18 +16,18 @@
       },
       {
         "ordinal": 1,
-        "name": "title!",
+        "name": "name",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "shelves",
-            "name": "title"
+            "name": "name"
           }
         }
       },
       {
         "ordinal": 2,
-        "name": "description!",
+        "name": "description",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,18 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "json_schema!",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "shelves",
-            "name": "json_schema"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
-        "name": "created_at!",
+        "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -59,8 +48,8 @@
         }
       },
       {
-        "ordinal": 5,
-        "name": "updated_at!",
+        "ordinal": 4,
+        "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -70,7 +59,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "archived_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -83,10 +72,9 @@
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Text",
-        "Text",
-        "Uuid"
+        "Uuid",
+        "Uuid",
+        "Bool"
       ]
     },
     "nullable": [
@@ -95,9 +83,8 @@
       false,
       false,
       false,
-      false,
       true
     ]
   },
-  "hash": "857c1568c56937a2b50dc0010cd407c1d97e726b1d095b1030bc566713fc0c1d"
+  "hash": "2a01a4dbce3bfebcd3b3e35f51dd0750729c8b800843aa22c1af2e31a9f77f2a"
 }

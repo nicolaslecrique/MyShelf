@@ -6,7 +6,7 @@
 -- A shelf. Whose it is: see `user_shelves`.
 CREATE TABLE shelves (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
-    title text NOT NULL,
+    name text NOT NULL,
     description text NOT NULL,
     -- The JSON Schema every item of the shelf follows, as JSON text. Not
     -- `jsonb`: it reorders object keys, and the order of an item's properties

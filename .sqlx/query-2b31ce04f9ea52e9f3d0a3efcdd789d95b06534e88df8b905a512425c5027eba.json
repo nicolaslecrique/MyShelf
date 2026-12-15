@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id, s.title, s.description, s.json_schema,\n                    s.created_at, s.updated_at, s.archived_at\n             FROM user_shelves us JOIN shelves s ON s.id = us.shelf_id\n             WHERE us.user_id = $1 AND us.shelf_id = $2",
+  "query": "UPDATE shelves s\n               SET name = coalesce($3, s.name),\n                   description = coalesce($4, s.description),\n                   json_schema = coalesce($5, s.json_schema),\n                   updated_at = now()\n               FROM user_shelves us\n               WHERE us.user_id = $1 AND us.shelf_id = $2 AND s.id = us.shelf_id\n                 AND s.archived_at IS NULL\n               RETURNING s.id, s.name, s.description, s.json_schema,\n                         s.created_at, s.updated_at, s.archived_at",
   "describe": {
     "columns": [
       {
@@ -16,12 +16,12 @@
       },
       {
         "ordinal": 1,
-        "name": "title",
+        "name": "name",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "shelves",
-            "name": "title"
+            "name": "name"
           }
         }
       },
@@ -84,7 +84,10 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid"
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
       ]
     },
     "nullable": [
@@ -97,5 +100,5 @@
       true
     ]
   },
-  "hash": "60ee2cf6da69d4e96529243721580534b1c8711fb810b414fb87e615fa67a1dc"
+  "hash": "2b31ce04f9ea52e9f3d0a3efcdd789d95b06534e88df8b905a512425c5027eba"
 }

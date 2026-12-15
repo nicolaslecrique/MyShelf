@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE shelves s\n               SET archived_at = CASE WHEN $3::boolean THEN coalesce(s.archived_at, now()) END\n               FROM user_shelves us\n               WHERE us.user_id = $1 AND us.shelf_id = $2 AND s.id = us.shelf_id\n               RETURNING s.id, s.title, s.description,\n                         s.created_at, s.updated_at, s.archived_at",
+  "query": "SELECT s.id, s.name, s.description,\n                    s.created_at, s.updated_at, s.archived_at\n             FROM user_shelves us JOIN shelves s ON s.id = us.shelf_id\n             WHERE us.user_id = $1 AND (s.archived_at IS NOT NULL) = $2\n             ORDER BY s.id",
   "describe": {
     "columns": [
       {
@@ -16,12 +16,12 @@
       },
       {
         "ordinal": 1,
-        "name": "title",
+        "name": "name",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "shelves",
-            "name": "title"
+            "name": "name"
           }
         }
       },
@@ -73,7 +73,6 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
         "Bool"
       ]
     },
@@ -86,5 +85,5 @@
       true
     ]
   },
-  "hash": "e62b15b0458fe9002ca8804fbbe5ab6b7dd0c25c201b4f5f627a2635ca0a4a3c"
+  "hash": "54da198f427051dbf0bdd5b88a977ebae4c44ce4c945da8bc67e13eb0c42ca8a"
 }

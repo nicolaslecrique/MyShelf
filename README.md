@@ -137,7 +137,7 @@ PostgreSQL 18 (its `uuidv7()` generates the ids), through
 - **Tables**: `users` (a MyShelf account) and `user_identities` (the provider
   accounts that log in as a user, unique by issuer and `sub`). A user is
   created by their first tool call, not at login: MyShelf never sees logins,
-  only tokens. `shelves` (title, description, the JSON Schema of their items;
+  only tokens. `shelves` (name, description, the JSON Schema of their items;
   not encrypted yet) and `user_shelves` (which user owns which shelf).
 - **Configuration**: `[database]` in `myshelf.toml` or `MYSHELF_DATABASE__URL`
   (see `myshelf.example.toml`). The server doesn't start if it can't reach

@@ -36,7 +36,7 @@ pub struct MyShelf {
 #[serde(deny_unknown_fields)]
 struct CreateShelf {
     /// Short name of the kind of items stored, e.g. "Movies".
-    title: String,
+    name: String,
     /// What the shelf holds and what it is for, e.g. "Movies I watched or want
     /// to watch". Helps pick the right shelf later.
     description: String,
@@ -53,8 +53,8 @@ struct CreateShelf {
 struct UpdateShelf {
     /// The shelf's id.
     id: Uuid,
-    /// The new title. Leave out to keep the current one.
-    title: Option<String>,
+    /// The new name. Leave out to keep the current one.
+    name: Option<String>,
     /// The new description. Leave out to keep the current one.
     description: Option<String>,
     /// The new JSON Schema of one item, replacing the whole current one (same
@@ -75,7 +75,7 @@ struct ShelfId {
 struct Shelf {
     /// The shelf's id, which the other shelf tools take.
     id: Uuid,
-    title: String,
+    name: String,
     description: String,
     /// The JSON Schema every item of the shelf follows.
     json_schema: Value,
@@ -87,7 +87,7 @@ struct Shelf {
 struct ShelfSummary {
     /// The shelf's id, which the other shelf tools take.
     id: Uuid,
-    title: String,
+    name: String,
     description: String,
     metadata: Metadata,
 }
@@ -101,7 +101,7 @@ struct Metadata {
     #[serde(with = "time::serde::rfc3339")]
     #[schemars(schema_with = "date_time")]
     created_at: OffsetDateTime,
-    /// When the title, description or schema last changed.
+    /// When the name, description or schema last changed.
     #[serde(with = "time::serde::rfc3339")]
     #[schemars(schema_with = "date_time")]
     updated_at: OffsetDateTime,
@@ -187,7 +187,7 @@ impl MyShelf {
         Parameters(params): Parameters<CreateShelf>,
     ) -> Result<Json<Shelf>, String> {
         let new = shelves::NewShelf {
-            title: params.title,
+            name: params.name,
             description: params.description,
             json_schema: Value::Object(params.json_schema),
         };
@@ -199,7 +199,7 @@ impl MyShelf {
         Ok(Json(shelf.into()))
     }
 
-    /// Change a shelf's title, description and/or item schema (`json_schema`).
+    /// Change a shelf's name, description and/or item schema (`json_schema`).
     /// Give only what changes: the rest is kept. Archived shelves can't be
     /// changed. Returns the updated shelf.
     #[tool]
@@ -209,7 +209,7 @@ impl MyShelf {
         Parameters(params): Parameters<UpdateShelf>,
     ) -> Result<Json<Shelf>, String> {
         let changes = shelves::ShelfChanges {
-            title: params.title,
+            name: params.name,
             description: params.description,
             json_schema: params.json_schema.map(Value::Object),
         };
@@ -312,7 +312,7 @@ impl From<shelves::Shelf> for Shelf {
     fn from(shelf: shelves::Shelf) -> Self {
         Self {
             id: shelf.id,
-            title: shelf.title,
+            name: shelf.name,
             description: shelf.description,
             json_schema: shelf.json_schema,
             metadata: shelf.metadata.into(),
@@ -324,7 +324,7 @@ impl From<shelves::ShelfSummary> for ShelfSummary {
     fn from(shelf: shelves::ShelfSummary) -> Self {
         Self {
             id: shelf.id,
-            title: shelf.title,
+            name: shelf.name,
             description: shelf.description,
             metadata: shelf.metadata.into(),
         }

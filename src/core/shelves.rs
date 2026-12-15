@@ -2,7 +2,7 @@
 // That structure is a JSON Schema, which every item of the shelf follows.
 //
 // The rules:
-// - a shelf has a title (several shelves may share one: the id tells them
+// - a shelf has a name (several shelves may share one: the id tells them
 //   apart), a description, and a JSON Schema describing an object,
 // - an archived shelf is read-only, and out of the user's list of shelves.
 //
@@ -19,8 +19,8 @@ use super::db::{ShelfFieldChanges, ShelfFields, ShelfRow, ShelfSummaryRow};
 use super::{Core, Error};
 use crate::auth::AuthUser;
 
-/// Longest title, in characters.
-const MAX_TITLE_CHARS: usize = 200;
+/// Longest name, in characters.
+const MAX_NAME_CHARS: usize = 200;
 /// Longest description, in characters.
 const MAX_DESCRIPTION_CHARS: usize = 2000;
 /// Largest JSON Schema, in bytes of (compact) JSON.
@@ -29,7 +29,7 @@ const MAX_JSON_SCHEMA_BYTES: usize = 64 * 1024;
 /// A shelf.
 pub struct Shelf {
     pub id: Uuid,
-    pub title: String,
+    pub name: String,
     pub description: String,
     /// The JSON Schema every item of the shelf follows.
     pub json_schema: Value,
@@ -39,7 +39,7 @@ pub struct Shelf {
 /// A shelf without its schema: what lists show.
 pub struct ShelfSummary {
     pub id: Uuid,
-    pub title: String,
+    pub name: String,
     pub description: String,
     pub metadata: Metadata,
 }
@@ -50,7 +50,7 @@ pub struct ShelfSummary {
 #[allow(clippy::struct_field_names)]
 pub struct Metadata {
     pub created_at: OffsetDateTime,
-    /// When the title, description or schema last changed.
+    /// When the name, description or schema last changed.
     pub updated_at: OffsetDateTime,
     /// When the shelf was archived, `None` while it is active.
     pub archived_at: Option<OffsetDateTime>,
@@ -58,14 +58,14 @@ pub struct Metadata {
 
 /// A shelf to create.
 pub struct NewShelf {
-    pub title: String,
+    pub name: String,
     pub description: String,
     pub json_schema: Value,
 }
 
 /// Changes to a shelf: what is `None` stays as it is.
 pub struct ShelfChanges {
-    pub title: Option<String>,
+    pub name: Option<String>,
     pub description: Option<String>,
     pub json_schema: Option<Value>,
 }
@@ -76,13 +76,13 @@ impl Core {
     /// # Errors
     /// `Invalid` if the shelf breaks a rule, `Storage` if the database fails.
     pub async fn create_shelf(&self, user: &AuthUser, new: NewShelf) -> Result<Shelf, Error> {
-        let title = check_title(&new.title)?;
+        let name = check_name(&new.name)?;
         let description = check_description(&new.description)?;
         let json_schema = check_json_schema(&new.json_schema)?;
         let user_id = self.user_id(user).await?;
 
         let fields = ShelfFields {
-            title,
+            name,
             description,
             json_schema: &json_schema,
         };
@@ -90,7 +90,7 @@ impl Core {
         shelf(row)
     }
 
-    /// Changes some of the title, description and schema of one of the user's
+    /// Changes some of the name, description and schema of one of the user's
     /// shelves.
     ///
     /// # Errors
@@ -103,16 +103,16 @@ impl Core {
         changes: ShelfChanges,
     ) -> Result<Shelf, Error> {
         let ShelfChanges {
-            title,
+            name,
             description,
             json_schema,
         } = changes;
-        if title.is_none() && description.is_none() && json_schema.is_none() {
+        if name.is_none() && description.is_none() && json_schema.is_none() {
             return Err(Error::Invalid(
-                "Nothing to change: give a new title, description or json_schema.".to_string(),
+                "Nothing to change: give a new name, description or json_schema.".to_string(),
             ));
         }
-        let title = title.as_deref().map(check_title).transpose()?;
+        let name = name.as_deref().map(check_name).transpose()?;
         let description = description.as_deref().map(check_description).transpose()?;
         let json_schema = json_schema.as_ref().map(check_json_schema).transpose()?;
         let user_id = self.user_id(user).await?;
@@ -120,7 +120,7 @@ impl Core {
         // Once shelves have items, a new schema will be checked against all of
         // them, with the shelf locked meanwhile (specs.md, "Schema migration").
         let changes = ShelfFieldChanges {
-            title,
+            name,
             description,
             json_schema: json_schema.as_deref(),
         };
@@ -202,14 +202,14 @@ impl Core {
     }
 }
 
-/// The title, without the spaces around it.
-fn check_title(title: &str) -> Result<&str, Error> {
-    let title = title.trim();
-    if title.is_empty() {
-        return Err(Error::Invalid("The title can't be empty.".to_string()));
+/// The name, without the spaces around it.
+fn check_name(name: &str) -> Result<&str, Error> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::Invalid("The name can't be empty.".to_string()));
     }
-    check_length("title", title, MAX_TITLE_CHARS)?;
-    Ok(title)
+    check_length("name", name, MAX_NAME_CHARS)?;
+    Ok(name)
 }
 
 /// The description, without the spaces around it. It may be empty.
@@ -278,7 +278,7 @@ fn shelf(row: ShelfRow) -> Result<Shelf, Error> {
     })?;
     Ok(Shelf {
         id: row.id,
-        title: row.title,
+        name: row.name,
         description: row.description,
         json_schema,
         metadata: Metadata {
@@ -292,7 +292,7 @@ fn shelf(row: ShelfRow) -> Result<Shelf, Error> {
 fn summary(row: ShelfSummaryRow) -> ShelfSummary {
     ShelfSummary {
         id: row.id,
-        title: row.title,
+        name: row.name,
         description: row.description,
         metadata: Metadata {
             created_at: row.created_at,
