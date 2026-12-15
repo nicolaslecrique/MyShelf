@@ -160,7 +160,11 @@ impl MyShelf {
     // as opposed to a protocol error.
     async fn hello_me(&self, user: AuthUser) -> Result<String, String> {
         // The first call of a new user creates their MyShelf account.
-        let user_id = self.core.user_id(&user).await.map_err(tool_error)?;
+        let user_id = self
+            .core
+            .get_or_create_user(&user)
+            .await
+            .map_err(tool_error)?;
         // `format!` builds an owned `String`, filling each `{}` with the next
         // argument (or the variable named inside the braces).
         Ok(format!(

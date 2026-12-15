@@ -79,7 +79,7 @@ impl Core {
         let name = check_name(&new.name)?;
         let description = check_description(&new.description)?;
         let json_schema = check_json_schema(&new.json_schema)?;
-        let user_id = self.user_id(user).await?;
+        let user_id = self.get_or_create_user(user).await?;
 
         let fields = ShelfFields {
             name,
@@ -115,7 +115,7 @@ impl Core {
         let name = name.as_deref().map(check_name).transpose()?;
         let description = description.as_deref().map(check_description).transpose()?;
         let json_schema = json_schema.as_ref().map(check_json_schema).transpose()?;
-        let user_id = self.user_id(user).await?;
+        let user_id = self.get_or_create_user(user).await?;
 
         // Once shelves have items, a new schema will be checked against all of
         // them, with the shelf locked meanwhile (specs.md, "Schema migration").
@@ -163,7 +163,7 @@ impl Core {
         id: Uuid,
         archived: bool,
     ) -> Result<ShelfSummary, Error> {
-        let user_id = self.user_id(user).await?;
+        let user_id = self.get_or_create_user(user).await?;
         let row = self
             .db
             .set_shelf_archived(user_id, id, archived)
@@ -178,7 +178,7 @@ impl Core {
     /// `ShelfNotFound` if the user has no such shelf, `Storage` if the database
     /// fails.
     pub async fn get_shelf(&self, user: &AuthUser, id: Uuid) -> Result<Shelf, Error> {
-        let user_id = self.user_id(user).await?;
+        let user_id = self.get_or_create_user(user).await?;
         let row = self
             .db
             .find_shelf(user_id, id)
@@ -196,7 +196,7 @@ impl Core {
         user: &AuthUser,
         archived: bool,
     ) -> Result<Vec<ShelfSummary>, Error> {
-        let user_id = self.user_id(user).await?;
+        let user_id = self.get_or_create_user(user).await?;
         let rows = self.db.list_shelves(user_id, archived).await?;
         Ok(rows.into_iter().map(summary).collect())
     }

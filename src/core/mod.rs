@@ -79,7 +79,7 @@ impl Core {
     ///
     /// # Errors
     /// `Storage` if the database fails.
-    pub async fn user_id(&self, user: &AuthUser) -> Result<Uuid, Error> {
+    pub async fn get_or_create_user(&self, user: &AuthUser) -> Result<Uuid, Error> {
         Ok(self
             .db
             .get_or_create_user(&user.issuer, &user.subject)
