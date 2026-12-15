@@ -78,7 +78,7 @@ struct Shelf {
     name: String,
     description: String,
     /// The JSON Schema every item of the shelf follows.
-    json_schema: Value,
+    json_schema: Map<String, Value>,
     metadata: Metadata,
 }
 
@@ -193,7 +193,7 @@ impl MyShelf {
         let new = shelves::NewShelf {
             name: params.name,
             description: params.description,
-            json_schema: Value::Object(params.json_schema),
+            json_schema: params.json_schema,
         };
         let shelf = self
             .core
@@ -215,7 +215,7 @@ impl MyShelf {
         let changes = shelves::ShelfChanges {
             name: params.name,
             description: params.description,
-            json_schema: params.json_schema.map(Value::Object),
+            json_schema: params.json_schema,
         };
         let shelf = self
             .core
@@ -318,7 +318,7 @@ impl From<shelves::Shelf> for Shelf {
             id: shelf.id,
             name: shelf.name,
             description: shelf.description,
-            json_schema: shelf.json_schema,
+            json_schema: shelf.json_schema.into_map(),
             metadata: shelf.metadata.into(),
         }
     }
