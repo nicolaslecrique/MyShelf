@@ -64,7 +64,7 @@ We use envelop encryption:
 - list of tables:
     - user, id, metadata
     - user_shelf, encrypted_shelf_key, user_id, shelf_id
-    - shelf: id, encrypted_title, encrypted_description, encrypted_jsonschema, metadata
+    - shelf: id, encrypted_name, encrypted_description, encrypted_jsonschema, metadata
     - item: id, encrypted_title, encrypted_json_content, metadata, shelf_id
 
 - when we store an item, we serialize with MessagePack, compress with Zstd, encrypt with the shelf key, then store it
@@ -75,12 +75,12 @@ We use envelop encryption:
 
 #### Shelf
 
-- create a shelf (title, description, json schema) -> id + all data
-- modify a shelf (id, title, description, json schema) -> id + all data
+- create a shelf (name, description, json schema) -> id + all data
+- modify a shelf (id, name, description, json schema) -> id + all data
 - archive a shelf (id) -> ack. prevent any other operation on it
 - unarchive shelf (id) -> ack
-- list shelves -> list[id, title, description, metadata]
-- list archived shelves -> list[id, title, description, metadata]
+- list shelves -> list[id, name, description, metadata]
+- list archived shelves -> list[id, name, description, metadata]
 - get shelf (id) ->  id + all data
 
 #### item
@@ -146,6 +146,7 @@ Monitoring.
 - additional isolation using Row Level Security
 - using blind index for more efficient search in DB
 - using things like rockDB for more optimal get/update of data
+- for mcp, use "nanoid" like "shelf_fhcnjxwshx" instead of uuid for less copy errors and less token from llm
 
 ## Accepted trade-offs
 

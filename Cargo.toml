@@ -9,6 +9,9 @@ publish = false
 anyhow = "1.0.105"
 axum = "0.8.9"
 figment = { version = "0.10.19", features = ["toml", "env"] }
+# Checks the JSON Schemas of shelves. No default features: they fetch remote
+# `$ref`s over HTTP or from files, which a server must never do for its users.
+jsonschema = { version = "0.65.0", default-features = false }
 # Verifies the access tokens of logged-in users. aws_lc_rs: the same crypto
 # library reqwest's TLS already uses (the pure-Rust `rsa` crate has an open
 # timing advisory).
@@ -16,20 +19,29 @@ jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_
 # Fetches the identity provider's signing keys.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
 rmcp = { version = "3.10.0", features = ["server", "macros", "transport-streamable-http-server", "transport-io"] }
+# The JSON Schemas of tool parameters and results (rmcp uses the same
+# version). uuid1: for the ids in them.
+schemars = { version = "1.2.3", features = ["uuid1"] }
 # Keeps secrets (the database URL) out of `Debug` output.
 secrecy = { version = "0.10.3", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+# preserve_order: JSON objects keep their keys in order, so a shelf's schema
+# lists its properties as the user defined them, not sorted.
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 # PostgreSQL. No default features: PostgreSQL only (not MySQL/SQLite), and TLS
 # with aws_lc_rs like reqwest.
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "macros", "migrate", "uuid"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "macros", "migrate", "uuid", "time"] }
+# Timestamps (`created_at`...), read from the database and returned by tools
+# as RFC 3339 text (serde-well-known). Not chrono: unmaintained (cargo deny).
+time = { version = "0.3.55", features = ["serde-well-known"] }
 tokio = { version = "1.54.1", features = ["full"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt", "json"] }
 # serde: lets the config hold a `Url`, checked when it is loaded.
 url = { version = "2.5.9", features = ["serde"] }
 # The type of the ids sqlx reads; the database generates them (`uuidv7()`).
-uuid = "1.29.3"
+# serde: tools take and return them.
+uuid = { version = "1.29.3", features = ["serde"] }
 
 [lints.rust]
 unsafe_code = "deny"

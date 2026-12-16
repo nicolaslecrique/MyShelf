@@ -13,7 +13,7 @@
 // `#![...]` (with the `!`) is an *inner attribute*: it applies to the whole crate.
 // `allow(...)` silences a lint (a compiler/clippy warning). This project sets clippy
 // `pedantic` to `deny` in Cargo.toml (warnings become errors), and the rmcp macros
-// in `my_shelf.rs` generate `async` code with no `.await` inside, which would trip
+// in `mcp_api.rs` generate `async` code with no `.await` inside, which would trip
 // this lint. We can't edit generated code, so we silence the lint here.
 #![allow(clippy::unused_async_trait_impl)]
 
@@ -27,14 +27,14 @@ use anyhow::Context;
 mod auth;
 // `pub`: used by `main.rs` (and `config` by the tests too).
 pub mod config;
-mod db;
+mod core;
 pub mod logging;
-mod my_shelf;
+mod mcp_api;
 
+use crate::core::Core;
 use auth::{Auth, AuthSettings};
 use config::{AuthConfig, Config};
-use db::Db;
-use my_shelf::MyShelf;
+use mcp_api::MyShelf;
 
 // `use` brings names into scope so we can write `tool` instead of `rmcp::tool`.
 // The braces group several imports from the same crate (library).
@@ -60,10 +60,10 @@ use rmcp::transport::streamable_http_server::{
 /// can't be reached or migrated.
 pub async fn app(config: &Config) -> anyhow::Result<axum::Router> {
     let auth = Auth::new(auth_settings(&config.auth)).context("auth")?;
-    let db = Db::connect(&config.database).await.context("database")?;
+    let core = Core::connect(&config.database).await.context("database")?;
     // `axum::Router` maps URL paths to handlers. `nest_service("/mcp", ...)` says:
     // "every request whose path starts with /mcp is handled by this MCP service".
-    let mcp = axum::Router::new().nest_service("/mcp", mcp_service(config, db));
+    let mcp = axum::Router::new().nest_service("/mcp", mcp_service(config, core));
     Ok(axum::Router::new()
         // A liveness probe for the platform (e.g. Scaleway's health check).
         // It doesn't touch the database on purpose: probing it every 30 s
@@ -92,14 +92,14 @@ fn auth_settings(config: &AuthConfig) -> AuthSettings {
 }
 
 /// Builds the MCP-over-HTTP service serving `MyShelf`'s tools.
-fn mcp_service(config: &Config, db: Db) -> StreamableHttpService<MyShelf, NeverSessionManager> {
+fn mcp_service(config: &Config, core: Core) -> StreamableHttpService<MyShelf, NeverSessionManager> {
     StreamableHttpService::new(
         // 1) A *factory closure* (`|| ...` is an anonymous function with no args).
         //    It is called to create a handler for each request. It wraps the
         //    handler in `Ok` because creation is allowed to fail. `move` hands
-        //    `db` to the closure, which gives each handler a clone (the same
+        //    `core` to the closure, which gives each handler a clone (the same
         //    connection pool).
-        move || Ok(MyShelf::new(db.clone())),
+        move || Ok(MyShelf::new(core.clone())),
         // 2) The session manager, wrapped in `Arc` so it can be shared across threads.
         //    Here: none (stateless).
         Arc::new(NeverSessionManager::default()),

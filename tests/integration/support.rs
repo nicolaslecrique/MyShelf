@@ -3,6 +3,7 @@
 
 use crate::provider::FakeProvider;
 use myshelf::config::Config;
+use rmcp::model::CallToolResult;
 use rmcp::{
     // `ServiceExt` is a *trait* (a set of methods) that adds `.serve(transport)` to
     // MCP handlers. Calling it on a client handler performs the MCP handshake.
@@ -14,7 +15,7 @@ use rmcp::{
     transport::streamable_http_client::StreamableHttpClientTransportConfig,
 };
 use serde_json::json;
-use sqlx::{ConnectOptions, PgPool};
+use sqlx::{AssertSqlSafe, ConnectOptions, PgPool};
 
 /// The URL of `db`'s database (the one `#[sqlx::test]` created for the test),
 /// to configure the app with.
@@ -29,6 +30,40 @@ pub fn free_address() -> std::net::SocketAddr {
         .unwrap()
         .local_addr()
         .unwrap()
+}
+
+/// The text of a tool result. A tool result is a list of content items (text,
+/// image, ...): we take the first one and require it to be text (`as_text()`
+/// returns `None` otherwise).
+pub fn text(result: &CallToolResult) -> &str {
+    &result.content[0].as_text().expect("text content").text
+}
+
+/// Runs `sql` in `db`, a query returning one number (e.g. `SELECT count(*) ...`).
+pub async fn count(db: &PgPool, sql: &'static str) -> i64 {
+    sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
+}
+
+/// Deletes `db`'s database, closing the app's connections to it: an outage,
+/// as far as the app can tell. Done from the server's `postgres` database, as
+/// a database can't delete itself.
+pub async fn delete_database(db: &PgPool) {
+    let options = db.connect_options();
+    let name = options.get_database().unwrap();
+    let mut connection = options
+        .as_ref()
+        .clone()
+        .database("postgres")
+        .connect()
+        .await
+        .unwrap();
+    // Names can't be query parameters; this one comes from sqlx.
+    sqlx::query(AssertSqlSafe(format!(
+        r#"DROP DATABASE "{name}" WITH (FORCE)"#
+    )))
+    .execute(&mut connection)
+    .await
+    .unwrap();
 }
 
 /// The client handle returned by [`TestServer::connect`].
