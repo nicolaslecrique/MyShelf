@@ -15,6 +15,7 @@ use crate::config::DatabaseConfig;
 
 // Private: only the core (this module and its children) can use the database.
 mod db;
+pub mod items;
 pub mod schema;
 pub mod shelves;
 
@@ -33,6 +34,9 @@ pub enum Error {
     /// The user has no shelf with this id (or someone else does, which they
     /// must not learn).
     ShelfNotFound(Uuid),
+    /// The user has no item with this id (or someone else does, which they
+    /// must not learn).
+    ItemNotFound(Uuid),
     /// The shelf is archived, so it can't be changed.
     ShelfArchived(Uuid),
     /// A value sent is not acceptable; says which and why.
@@ -46,6 +50,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ShelfNotFound(id) => write!(f, "No shelf with id {id}."),
+            Self::ItemNotFound(id) => write!(f, "No item with id {id}."),
             Self::ShelfArchived(id) => write!(
                 f,
                 "Shelf {id} is archived, so it can't be changed: unarchive it first."
