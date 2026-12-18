@@ -26,9 +26,9 @@ struct CreateItem {
     /// The id of the shelf the item belongs to (see `list_shelves`).
     shelf_id: Uuid,
     /// Short human-readable name of the item, e.g. "Love Actually".
-    title: String,
+    name: String,
     /// The item's data, an object following the shelf's `json_schema`, e.g.
-    /// `{"title": "Love Actually", "watched": true, "category": "romcom"}`.
+    /// `{"watched": true, "category": "romcom"}`.
     json_content: Map<String, Value>,
 }
 
@@ -38,8 +38,8 @@ struct CreateItem {
 struct UpdateItem {
     /// The item's id.
     id: Uuid,
-    /// The new title. Leave out to keep the current one.
-    title: Option<String>,
+    /// The new name. Leave out to keep the current one.
+    name: Option<String>,
     /// The new content, replacing the whole current one. Leave out to keep the
     /// current one.
     json_content: Option<Map<String, Value>>,
@@ -69,12 +69,12 @@ struct GetItem {
 struct SearchItems {
     /// The id of the shelf to search in.
     shelf_id: Uuid,
-    /// What to look for in the items' titles (case-insensitive substring).
+    /// What to look for in the items' names (case-insensitive substring).
     search_query: String,
     /// Maximum number of results. Leave out for a default limit.
     max_results: Option<u32>,
     /// Whether to include each item's `json_content` in the results. Leave out
-    /// to get titles only (faster, less data).
+    /// to get names only (faster, less data).
     with_content: Option<bool>,
 }
 
@@ -93,7 +93,7 @@ struct Item {
     id: Uuid,
     /// The id of the shelf the item belongs to.
     shelf_id: Uuid,
-    title: String,
+    name: String,
     /// The item's data, following the shelf's `json_schema`.
     json_content: Map<String, Value>,
     metadata: Metadata,
@@ -105,7 +105,7 @@ struct Item {
 struct ItemSummary {
     /// The item's id, which the other item tools take.
     id: Uuid,
-    title: String,
+    name: String,
     metadata: Metadata,
 }
 
@@ -145,7 +145,7 @@ impl MyShelf {
     ) -> Result<Json<Item>, String> {
         let new = items::NewItem {
             shelf_id: params.shelf_id,
-            title: params.title,
+            name: params.name,
             json_content: params.json_content,
         };
         let item = self
@@ -156,7 +156,7 @@ impl MyShelf {
         Ok(Json(item.into()))
     }
 
-    /// Change an item's title and/or content (`json_content`). Give only what
+    /// Change an item's name and/or content (`json_content`). Give only what
     /// changes: the rest is kept. Archived items can't be changed. Returns the
     /// updated item.
     #[tool]
@@ -166,7 +166,7 @@ impl MyShelf {
         Parameters(params): Parameters<UpdateItem>,
     ) -> Result<Json<Item>, String> {
         let changes = items::ItemChanges {
-            title: params.title,
+            name: params.name,
             json_content: params.json_content,
         };
         let item = self
@@ -209,9 +209,9 @@ impl MyShelf {
         Ok(Json(item.into()))
     }
 
-    /// Search the active items of a shelf by title (case-insensitive
+    /// Search the active items of a shelf by name (case-insensitive
     /// substring). Returns matching items, oldest first. Set `with_content`
-    /// to include each item's `json_content`; leave it out for titles only.
+    /// to include each item's `json_content`; leave it out for names only.
     #[tool]
     async fn search_items(
         &self,
@@ -273,7 +273,7 @@ impl From<items::Item> for Item {
         Self {
             id: item.id,
             shelf_id: item.shelf_id,
-            title: item.title,
+            name: item.name,
             json_content: item.json_content,
             metadata: item.metadata.into(),
         }
@@ -284,7 +284,7 @@ impl From<items::ItemSummary> for ItemSummary {
     fn from(item: items::ItemSummary) -> Self {
         Self {
             id: item.id,
-            title: item.title,
+            name: item.name,
             metadata: item.metadata.into(),
         }
     }

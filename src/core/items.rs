@@ -20,7 +20,7 @@ use crate::auth::AuthUser;
 pub struct Item {
     pub id: Uuid,
     pub shelf_id: Uuid,
-    pub title: String,
+    pub name: String,
     /// The item's data, following the shelf's JSON Schema.
     pub json_content: Map<String, Value>,
     pub metadata: Metadata,
@@ -29,7 +29,7 @@ pub struct Item {
 /// An item without its content: what lists show.
 pub struct ItemSummary {
     pub id: Uuid,
-    pub title: String,
+    pub name: String,
     pub metadata: Metadata,
 }
 
@@ -39,7 +39,7 @@ pub struct ItemSummary {
 #[allow(clippy::struct_field_names)]
 pub struct Metadata {
     pub created_at: OffsetDateTime,
-    /// When the title or content last changed.
+    /// When the name or content last changed.
     pub updated_at: OffsetDateTime,
     /// When the item was archived, `None` while it is active.
     pub archived_at: Option<OffsetDateTime>,
@@ -48,13 +48,13 @@ pub struct Metadata {
 /// An item to create.
 pub struct NewItem {
     pub shelf_id: Uuid,
-    pub title: String,
+    pub name: String,
     pub json_content: Map<String, Value>,
 }
 
 /// Changes to an item: what is `None` stays as it is.
 pub struct ItemChanges {
-    pub title: Option<String>,
+    pub name: Option<String>,
     pub json_content: Option<Map<String, Value>>,
 }
 
@@ -82,7 +82,7 @@ impl Core {
         ))
     }
 
-    /// Changes the title and/or content of one of the user's items.
+    /// Changes the name and/or content of one of the user's items.
     ///
     /// # Errors
     /// `ItemNotFound`, `ShelfArchived`, `Invalid` or `Storage`.
@@ -118,7 +118,7 @@ impl Core {
         ))
     }
 
-    /// Searches the active items of one of the user's shelves, by title.
+    /// Searches the active items of one of the user's shelves, by name.
     ///
     /// # Errors
     /// `ShelfNotFound`, `ShelfArchived` or `Storage`.
