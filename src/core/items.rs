@@ -29,6 +29,7 @@ pub struct Item {
 /// An item without its content: what lists show.
 pub struct ItemSummary {
     pub id: Uuid,
+    pub shelf_id: Uuid,
     pub name: String,
     pub metadata: Metadata,
 }
@@ -149,13 +150,8 @@ impl Core {
     /// One of the user's items, with all its data.
     ///
     /// # Errors
-    /// `ItemNotFound`, `ShelfNotFound` or `Storage`.
-    pub async fn get_item(
-        &self,
-        _user: &AuthUser,
-        _shelf_id: Uuid,
-        _id: Uuid,
-    ) -> Result<Item, Error> {
+    /// `ItemNotFound` or `Storage`.
+    pub async fn get_item(&self, _user: &AuthUser, _id: Uuid) -> Result<Item, Error> {
         Err(Error::Invalid(
             "Item management is not yet available.".to_string(),
         ))

@@ -57,8 +57,6 @@ struct ItemId {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct GetItem {
-    /// The id of the shelf the item belongs to.
-    shelf_id: Uuid,
     /// The item's id.
     id: Uuid,
 }
@@ -105,6 +103,8 @@ struct Item {
 struct ItemSummary {
     /// The item's id, which the other item tools take.
     id: Uuid,
+    /// The id of the shelf the item belongs to.
+    shelf_id: Uuid,
     name: String,
     metadata: Metadata,
 }
@@ -261,7 +261,7 @@ impl MyShelf {
     ) -> Result<Json<Item>, String> {
         let item = self
             .core
-            .get_item(&user, params.shelf_id, params.id)
+            .get_item(&user, params.id)
             .await
             .map_err(tool_error)?;
         Ok(Json(item.into()))
@@ -284,6 +284,7 @@ impl From<items::ItemSummary> for ItemSummary {
     fn from(item: items::ItemSummary) -> Self {
         Self {
             id: item.id,
+            shelf_id: item.shelf_id,
             name: item.name,
             metadata: item.metadata.into(),
         }
