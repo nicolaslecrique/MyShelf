@@ -15,13 +15,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::db::{ShelfFieldChanges, ShelfFields, ShelfRow, ShelfSummaryRow};
-use super::{Core, Error};
+use super::{Core, Error, check_length, check_name};
 use crate::auth::AuthUser;
 
 pub use super::schema::Schema;
 
-/// Longest name, in characters.
-const MAX_NAME_CHARS: usize = 200;
 /// Longest description, in characters.
 const MAX_DESCRIPTION_CHARS: usize = 2000;
 
@@ -201,31 +199,11 @@ impl Core {
     }
 }
 
-/// The name, without the spaces around it.
-fn check_name(name: &str) -> Result<&str, Error> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(Error::Invalid("The name can't be empty.".to_string()));
-    }
-    check_length("name", name, MAX_NAME_CHARS)?;
-    Ok(name)
-}
-
 /// The description, without the spaces around it. It may be empty.
 fn check_description(description: &str) -> Result<&str, Error> {
     let description = description.trim();
     check_length("description", description, MAX_DESCRIPTION_CHARS)?;
     Ok(description)
-}
-
-fn check_length(field: &str, value: &str, max_chars: usize) -> Result<(), Error> {
-    let chars = value.chars().count();
-    if chars > max_chars {
-        return Err(Error::Invalid(format!(
-            "The {field} is too long: {chars} characters, the maximum is {max_chars}."
-        )));
-    }
-    Ok(())
 }
 
 fn shelf(row: ShelfRow) -> Result<Shelf, Error> {

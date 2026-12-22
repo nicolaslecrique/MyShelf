@@ -39,6 +39,8 @@ pub enum Error {
     ItemNotFound(Uuid),
     /// The shelf is archived, so it can't be changed.
     ShelfArchived(Uuid),
+    /// The item is archived, so it can't be changed.
+    ItemArchived(Uuid),
     /// A value sent is not acceptable; says which and why.
     Invalid(String),
     /// The database failed. The cause is for the logs only: it is of no use
@@ -54,6 +56,10 @@ impl fmt::Display for Error {
             Self::ShelfArchived(id) => write!(
                 f,
                 "Shelf {id} is archived, so it can't be changed: unarchive it first."
+            ),
+            Self::ItemArchived(id) => write!(
+                f,
+                "Item {id} is archived, so it can't be changed: unarchive it first."
             ),
             Self::Invalid(reason) => f.write_str(reason),
             Self::Storage(_) => {
@@ -91,4 +97,27 @@ impl Core {
             .get_or_create_user(&user.issuer, &user.subject)
             .await?)
     }
+}
+
+/// Longest name of a shelf or an item, in characters.
+pub(crate) const MAX_NAME_CHARS: usize = 200;
+
+/// The name, without the spaces around it.
+pub(crate) fn check_name(name: &str) -> Result<&str, Error> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::Invalid("The name can't be empty.".to_string()));
+    }
+    check_length("name", name, MAX_NAME_CHARS)?;
+    Ok(name)
+}
+
+pub(crate) fn check_length(field: &str, value: &str, max_chars: usize) -> Result<(), Error> {
+    let chars = value.chars().count();
+    if chars > max_chars {
+        return Err(Error::Invalid(format!(
+            "The {field} is too long: {chars} characters, the maximum is {max_chars}."
+        )));
+    }
+    Ok(())
 }
