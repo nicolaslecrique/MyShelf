@@ -74,14 +74,14 @@ pub struct ItemChanges {
 #[serde(rename_all = "snake_case")]
 pub enum ItemSort {
     /// Oldest created first.
-    CreatedAsc,
+    CreatedAtAsc,
     /// Newest created first.
-    CreatedDesc,
+    CreatedAtDesc,
     /// Least recently updated first.
-    UpdatedAsc,
+    UpdatedAtAsc,
     /// Most recently updated first.
     #[default]
-    UpdatedDesc,
+    UpdatedAtDesc,
 }
 
 impl ItemSort {
@@ -89,8 +89,8 @@ impl ItemSort {
     /// `updated_at`.
     fn key_of(self, metadata: &Metadata) -> OffsetDateTime {
         match self {
-            Self::CreatedAsc | Self::CreatedDesc => metadata.created_at,
-            Self::UpdatedAsc | Self::UpdatedDesc => metadata.updated_at,
+            Self::CreatedAtAsc | Self::CreatedAtDesc => metadata.created_at,
+            Self::UpdatedAtAsc | Self::UpdatedAtDesc => metadata.updated_at,
         }
     }
 }

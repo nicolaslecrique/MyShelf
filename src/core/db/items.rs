@@ -179,7 +179,7 @@ impl Db {
     /// `strpos` rather than `ILIKE`: the query is a plain substring, so its
     /// `%` and `_` mean themselves, not wildcards.
     ///
-    /// The default order (`UpdatedDesc`) is served by
+    /// The default order (`UpdatedAtDesc`) is served by
     /// `items_shelf_updated_idx`; the other orders sort one shelf's items in
     /// memory, which is cheap at this scale.
     ///
@@ -196,7 +196,7 @@ impl Db {
     ) -> Result<Vec<ItemRow>, Error> {
         let (key, id) = cursor.unzip();
         match sort {
-            ItemSort::CreatedAsc => {
+            ItemSort::CreatedAtAsc => {
                 sqlx::query_as!(
                     ItemRow,
                     "SELECT i.id, i.shelf_id, i.name, i.json_content,
@@ -218,7 +218,7 @@ impl Db {
                 .fetch_all(&self.pool)
                 .await
             }
-            ItemSort::CreatedDesc => {
+            ItemSort::CreatedAtDesc => {
                 sqlx::query_as!(
                     ItemRow,
                     "SELECT i.id, i.shelf_id, i.name, i.json_content,
@@ -240,7 +240,7 @@ impl Db {
                 .fetch_all(&self.pool)
                 .await
             }
-            ItemSort::UpdatedAsc => {
+            ItemSort::UpdatedAtAsc => {
                 sqlx::query_as!(
                     ItemRow,
                     "SELECT i.id, i.shelf_id, i.name, i.json_content,
@@ -262,7 +262,7 @@ impl Db {
                 .fetch_all(&self.pool)
                 .await
             }
-            ItemSort::UpdatedDesc => {
+            ItemSort::UpdatedAtDesc => {
                 sqlx::query_as!(
                     ItemRow,
                     "SELECT i.id, i.shelf_id, i.name, i.json_content,
@@ -304,7 +304,7 @@ impl Db {
     ) -> Result<Vec<ItemSummaryRow>, Error> {
         let (key, id) = cursor.unzip();
         match sort {
-            ItemSort::CreatedAsc => {
+            ItemSort::CreatedAtAsc => {
                 sqlx::query_as!(
                     ItemSummaryRow,
                     "SELECT i.id, i.shelf_id, i.name,
@@ -326,7 +326,7 @@ impl Db {
                 .fetch_all(&self.pool)
                 .await
             }
-            ItemSort::CreatedDesc => {
+            ItemSort::CreatedAtDesc => {
                 sqlx::query_as!(
                     ItemSummaryRow,
                     "SELECT i.id, i.shelf_id, i.name,
@@ -348,7 +348,7 @@ impl Db {
                 .fetch_all(&self.pool)
                 .await
             }
-            ItemSort::UpdatedAsc => {
+            ItemSort::UpdatedAtAsc => {
                 sqlx::query_as!(
                     ItemSummaryRow,
                     "SELECT i.id, i.shelf_id, i.name,
@@ -370,7 +370,7 @@ impl Db {
                 .fetch_all(&self.pool)
                 .await
             }
-            ItemSort::UpdatedDesc => {
+            ItemSort::UpdatedAtDesc => {
                 sqlx::query_as!(
                     ItemSummaryRow,
                     "SELECT i.id, i.shelf_id, i.name,

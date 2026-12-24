@@ -59,22 +59,22 @@ struct ItemId {
 #[serde(rename_all = "snake_case")]
 enum Sort {
     /// Oldest created first.
-    CreatedAsc,
+    CreatedAtAsc,
     /// Newest created first.
-    CreatedDesc,
+    CreatedAtDesc,
     /// Least recently updated first.
-    UpdatedAsc,
+    UpdatedAtAsc,
     /// Most recently updated first.
-    UpdatedDesc,
+    UpdatedAtDesc,
 }
 
 impl From<Sort> for items::ItemSort {
     fn from(sort: Sort) -> Self {
         match sort {
-            Sort::CreatedAsc => Self::CreatedAsc,
-            Sort::CreatedDesc => Self::CreatedDesc,
-            Sort::UpdatedAsc => Self::UpdatedAsc,
-            Sort::UpdatedDesc => Self::UpdatedDesc,
+            Sort::CreatedAtAsc => Self::CreatedAtAsc,
+            Sort::CreatedAtDesc => Self::CreatedAtDesc,
+            Sort::UpdatedAtAsc => Self::UpdatedAtAsc,
+            Sort::UpdatedAtDesc => Self::UpdatedAtDesc,
         }
     }
 }
