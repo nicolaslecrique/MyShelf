@@ -75,6 +75,25 @@ impl From<db::Error> for Error {
     }
 }
 
+/// How to page through a list: `limit` items per call, starting after
+/// `cursor`.
+pub struct PageRequest {
+    /// Items per call. `None` for the default limit.
+    pub limit: Option<u32>,
+    /// The `next_cursor` of the previous page. `None` to start at the
+    /// beginning of the list.
+    pub cursor: Option<Uuid>,
+}
+
+/// One page of a list.
+pub struct Page<T> {
+    /// The items of this page, at most the requested `limit`.
+    pub items: Vec<T>,
+    /// The cursor to pass as `PageRequest::cursor` to get the next page,
+    /// `None` when this is the last page.
+    pub next_cursor: Option<Uuid>,
+}
+
 impl Core {
     /// Connects to the database, then brings its schema up to date.
     ///
@@ -120,4 +139,40 @@ pub(crate) fn check_length(field: &str, value: &str, max_chars: usize) -> Result
         )));
     }
     Ok(())
+}
+
+/// How many items a list returns when `limit` is left out.
+const DEFAULT_PAGE_LIMIT: u32 = 50;
+/// Most items a list can return in one call.
+const MAX_PAGE_LIMIT: u32 = 200;
+
+/// The `limit` of a page request: the default when left out.
+///
+/// # Errors
+/// `Invalid` if the limit is 0 or larger than `MAX_PAGE_LIMIT`.
+pub(crate) fn check_page_limit(limit: Option<u32>) -> Result<u32, Error> {
+    match limit {
+        Some(0) => Err(Error::Invalid("The limit must be at least 1.".to_string())),
+        Some(limit) if limit > MAX_PAGE_LIMIT => Err(Error::Invalid(format!(
+            "The limit is too large: {limit}, the maximum is {MAX_PAGE_LIMIT}."
+        ))),
+        Some(limit) => Ok(limit),
+        None => Ok(DEFAULT_PAGE_LIMIT),
+    }
+}
+
+/// The page of a list read with one extra row (`limit + 1`): at most `limit`
+/// items, and the cursor of the next page when more rows exist. Ids are
+/// `uuidv7()`s, so lists order by id (oldest first) and the cursor is the id
+/// of the page's last item: the next page continues right after it, even if
+/// rows were added or removed in between.
+pub(crate) fn page_of<T>(mut rows: Vec<T>, limit: u32, id: impl Fn(&T) -> Uuid) -> Page<T> {
+    let has_more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    // `has_more` means `limit` rows remain, and `limit` is at least 1.
+    let next_cursor = has_more.then(|| id(rows.last().expect("limit is at least 1")));
+    Page {
+        items: rows,
+        next_cursor,
+    }
 }

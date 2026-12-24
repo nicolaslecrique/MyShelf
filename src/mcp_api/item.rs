@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
+use crate::core::PageRequest;
 use crate::core::items;
 
 use super::MyShelf;
@@ -68,9 +69,13 @@ struct SearchItems {
     /// The id of the shelf to search in.
     shelf_id: Uuid,
     /// What to look for in the items' names (case-insensitive substring).
-    search_query: String,
-    /// Maximum number of results. Leave out for a default limit.
-    max_results: Option<u32>,
+    /// Leave out to list all the active items of the shelf.
+    search_query: Option<String>,
+    /// Maximum number of results per call. Leave out for a default limit.
+    limit: Option<u32>,
+    /// The `next_cursor` of a previous call, to get the following page. Leave
+    /// out to start from the oldest items.
+    cursor: Option<Uuid>,
     /// Whether to include each item's `json_content` in the results. Leave out
     /// to get names only (faster, less data).
     with_content: Option<bool>,
@@ -82,6 +87,11 @@ struct SearchItems {
 struct ListArchivedItems {
     /// The id of the shelf whose archived items to list.
     shelf_id: Uuid,
+    /// Maximum number of items per call. Leave out for a default limit.
+    limit: Option<u32>,
+    /// The `next_cursor` of a previous call, to get the following page. Leave
+    /// out to start from the oldest items.
+    cursor: Option<Uuid>,
 }
 
 /// An item.
@@ -109,17 +119,23 @@ struct ItemSummary {
     metadata: Metadata,
 }
 
-/// A list of items. (A JSON object, not a bare array: MCP clients may only
+/// A page of items. (A JSON object, not a bare array: MCP clients may only
 /// accept objects as structured results.)
 #[derive(Serialize, JsonSchema)]
 struct ItemList {
     items: Vec<ItemSummary>,
+    /// Pass as `cursor` to get the next page. `null` when this is the last
+    /// page.
+    next_cursor: Option<Uuid>,
 }
 
-/// Search results: full items, content included or not.
+/// A page of search results: full items, content included or not.
 #[derive(Serialize, JsonSchema)]
 struct ItemSearchList {
     items: Vec<Item>,
+    /// Pass as `cursor` to get the next page. `null` when this is the last
+    /// page.
+    next_cursor: Option<Uuid>,
 }
 
 // Each module's tools get their own `#[tool_router]`, generating a router
@@ -209,9 +225,12 @@ impl MyShelf {
         Ok(Json(item.into()))
     }
 
-    /// Search the active items of a shelf by name (case-insensitive
-    /// substring). Returns matching items, oldest first. Set `with_content`
-    /// to include each item's `json_content`; leave it out for names only.
+    /// Search the active items of a shelf, oldest first: by name
+    /// (case-insensitive substring) when `search_query` is given, all of them
+    /// when it is left out. Returns one page per call: keep calling with
+    /// `next_cursor` as `cursor` until it is `null` to see every result. Set
+    /// `with_content` to include each item's `json_content`; leave it out for
+    /// names only.
     #[tool]
     async fn search_items(
         &self,
@@ -221,7 +240,10 @@ impl MyShelf {
         let search = items::ItemSearch {
             shelf_id: params.shelf_id,
             search_query: params.search_query,
-            max_results: params.max_results,
+            page: PageRequest {
+                limit: params.limit,
+                cursor: params.cursor,
+            },
             with_content: params.with_content.unwrap_or(false),
         };
         let results = self
@@ -231,10 +253,13 @@ impl MyShelf {
             .map_err(tool_error)?;
         Ok(Json(ItemSearchList {
             items: results.items.into_iter().map(Item::from).collect(),
+            next_cursor: results.next_cursor,
         }))
     }
 
-    /// List the archived items of a shelf, oldest first, without their content.
+    /// List the archived items of a shelf, oldest first, without their
+    /// content. Returns one page per call: keep calling with `next_cursor` as
+    /// `cursor` until it is `null` to see every item.
     #[tool]
     async fn list_archived_items(
         &self,
@@ -243,11 +268,19 @@ impl MyShelf {
     ) -> Result<Json<ItemList>, String> {
         let list = self
             .core
-            .list_archived_items(&user, params.shelf_id)
+            .list_archived_items(
+                &user,
+                params.shelf_id,
+                PageRequest {
+                    limit: params.limit,
+                    cursor: params.cursor,
+                },
+            )
             .await
             .map_err(tool_error)?;
         Ok(Json(ItemList {
-            items: list.into_iter().map(ItemSummary::from).collect(),
+            items: list.items.into_iter().map(ItemSummary::from).collect(),
+            next_cursor: list.next_cursor,
         }))
     }
 

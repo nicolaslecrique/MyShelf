@@ -165,8 +165,9 @@ impl Db {
     }
 
     /// The active items of one of the user's shelves whose name contains
-    /// `search_query` (case-insensitive substring), oldest first, at most
-    /// `limit`.
+    /// `search_query` (case-insensitive substring), oldest first, starting
+    /// after `cursor`, at most `limit`. A `None` query matches every active
+    /// item.
     ///
     /// `strpos` rather than `ILIKE`: the query is a plain substring, so its
     /// `%` and `_` mean themselves, not wildcards.
@@ -177,10 +178,12 @@ impl Db {
         &self,
         user_id: Uuid,
         shelf_id: Uuid,
-        search_query: &str,
+        search_query: Option<&str>,
+        cursor: Option<Uuid>,
         limit: i64,
     ) -> Result<Vec<ItemRow>, Error> {
-        // Ids are `uuidv7()`s: ordering by id lists the oldest items first.
+        // Ids are `uuidv7()`s: ordering by id lists the oldest items first,
+        // and `i.id > $4` continues right after the previous page's last item.
         sqlx::query_as!(
             ItemRow,
             "SELECT i.id, i.shelf_id, i.name, i.json_content,
@@ -188,12 +191,14 @@ impl Db {
              FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
              WHERE us.user_id = $1 AND i.shelf_id = $2
                AND i.archived_at IS NULL
-               AND strpos(lower(i.name), lower($3)) > 0
+               AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
+               AND ($4::uuid IS NULL OR i.id > $4)
              ORDER BY i.id
-             LIMIT $4",
+             LIMIT $5",
             user_id,
             shelf_id,
             search_query,
+            cursor,
             limit,
         )
         .fetch_all(&self.pool)
@@ -210,7 +215,8 @@ impl Db {
         &self,
         user_id: Uuid,
         shelf_id: Uuid,
-        search_query: &str,
+        search_query: Option<&str>,
+        cursor: Option<Uuid>,
         limit: i64,
     ) -> Result<Vec<ItemSummaryRow>, Error> {
         sqlx::query_as!(
@@ -220,12 +226,14 @@ impl Db {
              FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
              WHERE us.user_id = $1 AND i.shelf_id = $2
                AND i.archived_at IS NULL
-               AND strpos(lower(i.name), lower($3)) > 0
+               AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
+               AND ($4::uuid IS NULL OR i.id > $4)
              ORDER BY i.id
-             LIMIT $4",
+             LIMIT $5",
             user_id,
             shelf_id,
             search_query,
+            cursor,
             limit,
         )
         .fetch_all(&self.pool)
@@ -233,8 +241,8 @@ impl Db {
         .map_err(Error::from)
     }
 
-    /// The archived items of one of the user's shelves, oldest first, without
-    /// their content.
+    /// The archived items of one of the user's shelves, oldest first, starting
+    /// after `cursor`, at most `limit`, without their content.
     ///
     /// # Errors
     /// Returns an error if the database can't be reached.
@@ -242,6 +250,8 @@ impl Db {
         &self,
         user_id: Uuid,
         shelf_id: Uuid,
+        cursor: Option<Uuid>,
+        limit: i64,
     ) -> Result<Vec<ItemSummaryRow>, Error> {
         sqlx::query_as!(
             ItemSummaryRow,
@@ -249,9 +259,13 @@ impl Db {
                     i.created_at, i.updated_at, i.archived_at
              FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
              WHERE us.user_id = $1 AND i.shelf_id = $2 AND i.archived_at IS NOT NULL
-             ORDER BY i.id",
+               AND ($3::uuid IS NULL OR i.id > $3)
+             ORDER BY i.id
+             LIMIT $4",
             user_id,
             shelf_id,
+            cursor,
+            limit,
         )
         .fetch_all(&self.pool)
         .await

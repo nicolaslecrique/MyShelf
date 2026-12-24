@@ -17,15 +17,11 @@ use uuid::Uuid;
 
 use super::db::{ItemFieldChanges, ItemFields, ItemRow, ItemSummaryRow};
 use super::schema::Schema;
-use super::{Core, Error, check_name};
+use super::{Core, Error, Page, PageRequest, check_name, check_page_limit, page_of};
 use crate::auth::AuthUser;
 
 /// Largest content, in bytes of (compact) JSON (specs.md, "Storage").
 const MAX_JSON_CONTENT_BYTES: usize = 1024 * 1024;
-/// How many results a search returns when `max_results` is left out.
-const DEFAULT_SEARCH_LIMIT: u32 = 50;
-/// Most results a search can return.
-const MAX_SEARCH_LIMIT: u32 = 200;
 
 /// An item.
 pub struct Item {
@@ -73,14 +69,11 @@ pub struct ItemChanges {
 /// How to search items of a shelf.
 pub struct ItemSearch {
     pub shelf_id: Uuid,
-    pub search_query: String,
-    pub max_results: Option<u32>,
+    /// What to look for in the items' names. `None` lists every active item
+    /// of the shelf.
+    pub search_query: Option<String>,
+    pub page: PageRequest,
     pub with_content: bool,
-}
-
-/// One page of search results.
-pub struct ItemSearchResults {
-    pub items: Vec<Item>,
 }
 
 impl Core {
@@ -214,28 +207,22 @@ impl Core {
         Ok(summary(row))
     }
 
-    /// Searches the active items of one of the user's active shelves, by name
-    /// (case-insensitive substring), oldest first. Without `with_content`,
-    /// the content is not read from the database and each result's
+    /// Searches the active items of one of the user's active shelves, oldest
+    /// first: by name (case-insensitive substring) when `search_query` is
+    /// given, every active item when it is `None`. Returns one page;
+    /// `next_cursor` gives the following one. Without `with_content`, the
+    /// content is not read from the database and each result's
     /// `json_content` is empty.
     ///
     /// # Errors
-    /// `ShelfNotFound`, `ShelfArchived`, `Invalid` (a `max_results` too
-    /// large) or `Storage` if the database fails.
+    /// `ShelfNotFound`, `ShelfArchived`, `Invalid` (a `limit` out of range)
+    /// or `Storage` if the database fails.
     pub async fn search_items(
         &self,
         user: &AuthUser,
         search: ItemSearch,
-    ) -> Result<ItemSearchResults, Error> {
-        let limit = match search.max_results {
-            Some(max) if max > MAX_SEARCH_LIMIT => {
-                return Err(Error::Invalid(format!(
-                    "The max_results is too large: {max}, the maximum is {MAX_SEARCH_LIMIT}."
-                )));
-            }
-            Some(max) => max,
-            None => DEFAULT_SEARCH_LIMIT,
-        };
+    ) -> Result<Page<Item>, Error> {
+        let limit = check_page_limit(search.page.limit)?;
         let user_id = self.get_or_create_user(user).await?;
         // The shelf must be the user's and active. This is a read: if the
         // shelf is archived right after this check, the search still runs on
@@ -249,13 +236,15 @@ impl Core {
             return Err(Error::ShelfArchived(search.shelf_id));
         }
 
-        let items = if search.with_content {
+        // One extra row is read, to know whether a next page exists.
+        let rows = if search.with_content {
             self.db
                 .search_items(
                     user_id,
                     search.shelf_id,
-                    &search.search_query,
-                    i64::from(limit),
+                    search.search_query.as_deref(),
+                    search.page.cursor,
+                    i64::from(limit) + 1,
                 )
                 .await?
                 .into_iter()
@@ -266,37 +255,48 @@ impl Core {
                 .search_item_summaries(
                     user_id,
                     search.shelf_id,
-                    &search.search_query,
-                    i64::from(limit),
+                    search.search_query.as_deref(),
+                    search.page.cursor,
+                    i64::from(limit) + 1,
                 )
                 .await?
                 .into_iter()
                 .map(item_without_content)
                 .collect()
         };
-        Ok(ItemSearchResults { items })
+        Ok(page_of(rows, limit, |item: &Item| item.id))
     }
 
     /// The user's archived items in one of their shelves, oldest first,
-    /// without their content. The shelf may be archived itself: its archived
-    /// items stay listed.
+    /// without their content, one page at a time. The shelf may be archived
+    /// itself: its archived items stay listed.
     ///
     /// # Errors
-    /// `ShelfNotFound` if the user has no such shelf, `Storage` if the
-    /// database fails.
+    /// `ShelfNotFound` if the user has no such shelf, `Invalid` (a `limit`
+    /// out of range) or `Storage` if the database fails.
     pub async fn list_archived_items(
         &self,
         user: &AuthUser,
         shelf_id: Uuid,
-    ) -> Result<Vec<ItemSummary>, Error> {
+        page: PageRequest,
+    ) -> Result<Page<ItemSummary>, Error> {
+        let limit = check_page_limit(page.limit)?;
         let user_id = self.get_or_create_user(user).await?;
         // The shelf must be the user's (archived or not).
         self.db
             .find_shelf(user_id, shelf_id)
             .await?
             .ok_or(Error::ShelfNotFound(shelf_id))?;
-        let rows = self.db.list_archived_items(user_id, shelf_id).await?;
-        Ok(rows.into_iter().map(summary).collect())
+        // One extra row is read, to know whether a next page exists.
+        let rows = self
+            .db
+            .list_archived_items(user_id, shelf_id, page.cursor, i64::from(limit) + 1)
+            .await?;
+        Ok(page_of(
+            rows.into_iter().map(summary).collect(),
+            limit,
+            |item: &ItemSummary| item.id,
+        ))
     }
 
     /// One of the user's items, with all its data, archived or not.

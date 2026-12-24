@@ -151,7 +151,10 @@ async fn created_items_can_be_searched_and_read(db: PgPool) {
         json!({ "shelf_id": shelf["id"], "search_query": "love", "with_content": true }),
     )
     .await;
-    assert_eq!(found, json!({ "items": [item.clone()] }));
+    assert_eq!(
+        found,
+        json!({ "items": [item.clone()], "next_cursor": null })
+    );
     // Without the content: names only, `json_content` is empty.
     let found = ok(
         &client,
@@ -161,7 +164,7 @@ async fn created_items_can_be_searched_and_read(db: PgPool) {
     .await;
     let mut expected = item.clone();
     expected["json_content"] = json!({});
-    assert_eq!(found, json!({ "items": [expected] }));
+    assert_eq!(found, json!({ "items": [expected], "next_cursor": null }));
     // No match, and no archived items yet.
     assert_eq!(
         ok(
@@ -170,7 +173,7 @@ async fn created_items_can_be_searched_and_read(db: PgPool) {
             json!({ "shelf_id": shelf["id"], "search_query": "star wars" }),
         )
         .await,
-        json!({ "items": [] })
+        json!({ "items": [], "next_cursor": null })
     );
     assert_eq!(
         ok(
@@ -179,12 +182,12 @@ async fn created_items_can_be_searched_and_read(db: PgPool) {
             json!({ "shelf_id": shelf["id"] }),
         )
         .await,
-        json!({ "items": [] })
+        json!({ "items": [], "next_cursor": null })
     );
 }
 
 /// Search is a plain substring search: `%` and `_` mean themselves, not
-/// wildcards; results are oldest first and limited by `max_results`.
+/// wildcards; results are oldest first and limited by `limit`.
 #[sqlx::test(migrations = false)]
 async fn search_is_a_plain_substring_search_oldest_first(db: PgPool) {
     let provider = FakeProvider::start().await;
@@ -232,11 +235,11 @@ async fn search_is_a_plain_substring_search_oldest_first(db: PgPool) {
             third["id"].clone()
         ]
     );
-    // `max_results` caps the results, keeping the oldest.
+    // `limit` caps the results, keeping the oldest.
     let found = ok(
         &client,
         "search_items",
-        json!({ "shelf_id": shelf["id"], "search_query": "", "max_results": 2 }),
+        json!({ "shelf_id": shelf["id"], "search_query": "", "limit": 2 }),
     )
     .await;
     assert_eq!(
@@ -248,6 +251,90 @@ async fn search_is_a_plain_substring_search_oldest_first(db: PgPool) {
             .collect::<Vec<_>>(),
         vec![first["id"].clone(), second["id"].clone()]
     );
+    assert_eq!(found["next_cursor"], second["id"]);
+}
+
+/// Lists come one page at a time: `limit` items per call, and `next_cursor`
+/// to pass as `cursor` for the following page, until it is `null`. Without a
+/// `search_query`, `search_items` lists every active item.
+#[sqlx::test(migrations = false)]
+async fn lists_are_paginated_with_a_cursor(db: PgPool) {
+    let provider = FakeProvider::start().await;
+    let server = TestServer::start(&provider, &db).await;
+    let client = server.connect(&provider).await;
+    let shelf = create_shelf(&client, "Movies").await;
+    let shelf_id = shelf["id"].clone();
+
+    let mut ids = Vec::new();
+    for name in ["A", "B", "C", "D", "E"] {
+        ids.push(create_item(&client, &shelf, name).await["id"].clone());
+    }
+    let listed = |page: &Value| {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].clone())
+            .collect::<Vec<_>>()
+    };
+
+    // No query: every active item, in pages of 2, 2 and 1.
+    let page1 = ok(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "limit": 2 }),
+    )
+    .await;
+    assert_eq!(listed(&page1), ids[0..2].to_vec());
+    assert_eq!(page1["next_cursor"], ids[1]);
+    let page2 = ok(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "limit": 2, "cursor": page1["next_cursor"] }),
+    )
+    .await;
+    assert_eq!(listed(&page2), ids[2..4].to_vec());
+    assert_eq!(page2["next_cursor"], ids[3]);
+    let page3 = ok(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "limit": 2, "cursor": page2["next_cursor"] }),
+    )
+    .await;
+    assert_eq!(listed(&page3), ids[4..5].to_vec());
+    assert_eq!(page3["next_cursor"], Value::Null);
+
+    // A page boundary is stable: archiving an item of the first page neither
+    // skips nor repeats items of the following pages.
+    ok(&client, "archive_item", json!({ "id": ids[0] })).await;
+    let page2 = ok(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "limit": 2, "cursor": ids[1] }),
+    )
+    .await;
+    assert_eq!(listed(&page2), ids[2..4].to_vec());
+
+    // The archived list pages the same way.
+    for id in &ids[1..] {
+        ok(&client, "archive_item", json!({ "id": id })).await;
+    }
+    let page1 = ok(
+        &client,
+        "list_archived_items",
+        json!({ "shelf_id": shelf_id, "limit": 3 }),
+    )
+    .await;
+    assert_eq!(listed(&page1), ids[0..3].to_vec());
+    assert_eq!(page1["next_cursor"], ids[2]);
+    let page2 = ok(
+        &client,
+        "list_archived_items",
+        json!({ "shelf_id": shelf_id, "limit": 3, "cursor": page1["next_cursor"] }),
+    )
+    .await;
+    assert_eq!(listed(&page2), ids[3..5].to_vec());
+    assert_eq!(page2["next_cursor"], Value::Null);
 }
 
 /// An update changes only what it is given, and a new content is checked
@@ -350,7 +437,7 @@ async fn archived_items_are_read_only_until_unarchived(db: PgPool) {
             json!({ "shelf_id": shelf["id"], "search_query": "" }),
         )
         .await,
-        json!({ "items": [] })
+        json!({ "items": [], "next_cursor": null })
     );
     assert_eq!(
         ok(
@@ -359,7 +446,7 @@ async fn archived_items_are_read_only_until_unarchived(db: PgPool) {
             json!({ "shelf_id": shelf["id"] }),
         )
         .await,
-        json!({ "items": [archived.clone()] })
+        json!({ "items": [archived.clone()], "next_cursor": null })
     );
     let read = ok(&client, "get_item", json!({ "id": id })).await;
     assert_eq!(read["metadata"]["archived_at"], *archived_at);
@@ -382,7 +469,7 @@ async fn archived_items_are_read_only_until_unarchived(db: PgPool) {
             json!({ "shelf_id": shelf["id"] }),
         )
         .await,
-        json!({ "items": [] })
+        json!({ "items": [], "next_cursor": null })
     );
     // Unarchiving an active item changes nothing either.
     assert_eq!(
@@ -443,7 +530,7 @@ async fn archived_shelves_freeze_their_items(db: PgPool) {
             json!({ "shelf_id": shelf_id }),
         )
         .await,
-        json!({ "items": [] })
+        json!({ "items": [], "next_cursor": null })
     );
 
     ok(&client, "unarchive_shelf", json!({ "id": shelf_id })).await;
@@ -528,13 +615,17 @@ async fn invalid_items_are_refused(db: PgPool) {
     let message = refused(
         &client,
         "search_items",
-        json!({ "shelf_id": shelf_id, "search_query": "", "max_results": 201 }),
+        json!({ "shelf_id": shelf_id, "limit": 201 }),
     )
     .await;
-    assert_eq!(
-        message,
-        "The max_results is too large: 201, the maximum is 200."
-    );
+    assert_eq!(message, "The limit is too large: 201, the maximum is 200.");
+    let message = refused(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "limit": 0 }),
+    )
+    .await;
+    assert_eq!(message, "The limit must be at least 1.");
     assert_eq!(ok(&client, "get_item", json!({ "id": id })).await, item);
 }
 

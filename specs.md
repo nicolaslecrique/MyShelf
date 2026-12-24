@@ -79,8 +79,8 @@ We use envelop encryption:
 - modify a shelf (id, name, description, json schema) -> id + all data
 - archive a shelf (id) -> ack. prevent any other operation on it
 - unarchive shelf (id) -> ack
-- list shelves -> list[id, name, description, metadata]
-- list archived shelves -> list[id, name, description, metadata]
+- list shelves (limit, cursor) -> page of [id, name, description, metadata], with next_cursor
+- list archived shelves (limit, cursor) -> page of [id, name, description, metadata], with next_cursor
 - get shelf (id) ->  id + all data
 
 #### item
@@ -89,8 +89,8 @@ We use envelop encryption:
 - modify item (id, name, json_content) -> id, all data
 - archive item (id) -> ack. prevent any other operation on it
 - unarchive item (id) -> ack
-- search items (shelf_id, search_query, max_results, with_content) -> sorted list[id, name, description, data (if requested), metadata], paginated. pagination size depends on payload size.
-- list archived items (shelf_id) -> list[id, name, description], paginated.
+- search items (shelf_id, search_query optional, limit, cursor, with_content) -> page of [id, name, description, data (if requested), metadata], with next_cursor. Without search_query, lists all active items. Lists are ordered oldest first; the cursor is the id of the page's last item.
+- list archived items (shelf_id, limit, cursor) -> page of [id, name, description], with next_cursor.
 - get item (shelf_id, id) -> all item data
 
 

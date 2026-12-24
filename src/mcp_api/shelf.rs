@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
+use crate::core::PageRequest;
 use crate::core::shelves;
 
 use super::MyShelf;
@@ -60,6 +61,17 @@ struct ShelfId {
     id: Uuid,
 }
 
+/// The parameters of `list_shelves` and `list_archived_shelves`.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ListShelves {
+    /// Maximum number of shelves per call. Leave out for a default limit.
+    limit: Option<u32>,
+    /// The `next_cursor` of a previous call, to get the following page. Leave
+    /// out to start from the oldest shelves.
+    cursor: Option<Uuid>,
+}
+
 /// A shelf.
 #[derive(Serialize, JsonSchema)]
 struct Shelf {
@@ -82,11 +94,14 @@ struct ShelfSummary {
     metadata: Metadata,
 }
 
-/// A list of shelves. (A JSON object, not a bare array: MCP clients may only
+/// A page of shelves. (A JSON object, not a bare array: MCP clients may only
 /// accept objects as structured results.)
 #[derive(Serialize, JsonSchema)]
 struct ShelfList {
     shelves: Vec<ShelfSummary>,
+    /// Pass as `cursor` to get the next page. `null` when this is the last
+    /// page.
+    next_cursor: Option<Uuid>,
 }
 
 // Each module's tools get their own `#[tool_router]`, generating a router
@@ -187,16 +202,28 @@ impl MyShelf {
 
     /// List the user's shelves, oldest first, without their schemas. Use it to
     /// find the shelf the user is talking about. Archived shelves are not
-    /// included (see `list_archived_shelves`).
+    /// included (see `list_archived_shelves`). Returns one page per call: keep
+    /// calling with `next_cursor` as `cursor` until it is `null` to see every
+    /// shelf.
     #[tool]
-    async fn list_shelves(&self, user: AuthUser) -> Result<Json<ShelfList>, String> {
-        self.list(&user, false).await
+    async fn list_shelves(
+        &self,
+        user: AuthUser,
+        Parameters(params): Parameters<ListShelves>,
+    ) -> Result<Json<ShelfList>, String> {
+        self.list(&user, false, params).await
     }
 
     /// List the user's archived shelves, oldest first, without their schemas.
+    /// Returns one page per call: keep calling with `next_cursor` as `cursor`
+    /// until it is `null` to see every shelf.
     #[tool]
-    async fn list_archived_shelves(&self, user: AuthUser) -> Result<Json<ShelfList>, String> {
-        self.list(&user, true).await
+    async fn list_archived_shelves(
+        &self,
+        user: AuthUser,
+        Parameters(params): Parameters<ListShelves>,
+    ) -> Result<Json<ShelfList>, String> {
+        self.list(&user, true, params).await
     }
 
     /// Get a shelf, with its `json_schema`: the structure of its items. Works on
@@ -215,14 +242,27 @@ impl MyShelf {
         Ok(Json(shelf.into()))
     }
 
-    async fn list(&self, user: &AuthUser, archived: bool) -> Result<Json<ShelfList>, String> {
-        let list = self
+    async fn list(
+        &self,
+        user: &AuthUser,
+        archived: bool,
+        params: ListShelves,
+    ) -> Result<Json<ShelfList>, String> {
+        let page = self
             .core
-            .list_shelves(user, archived)
+            .list_shelves(
+                user,
+                archived,
+                PageRequest {
+                    limit: params.limit,
+                    cursor: params.cursor,
+                },
+            )
             .await
             .map_err(tool_error)?;
         Ok(Json(ShelfList {
-            shelves: list.into_iter().map(ShelfSummary::from).collect(),
+            shelves: page.items.into_iter().map(ShelfSummary::from).collect(),
+            next_cursor: page.next_cursor,
         }))
     }
 }

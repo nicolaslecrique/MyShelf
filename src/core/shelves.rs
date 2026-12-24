@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::db::{ShelfFieldChanges, ShelfFields, ShelfRow, ShelfSummaryRow};
-use super::{Core, Error, check_length, check_name};
+use super::{Core, Error, Page, PageRequest, check_length, check_name, check_page_limit, page_of};
 use crate::auth::AuthUser;
 
 pub use super::schema::Schema;
@@ -184,18 +184,29 @@ impl Core {
         shelf(row)
     }
 
-    /// The user's archived shelves, or their active ones, oldest first.
+    /// The user's archived shelves, or their active ones, oldest first, one
+    /// page at a time.
     ///
     /// # Errors
-    /// `Storage` if the database fails.
+    /// `Invalid` (a `limit` out of range) or `Storage` if the database fails.
     pub async fn list_shelves(
         &self,
         user: &AuthUser,
         archived: bool,
-    ) -> Result<Vec<ShelfSummary>, Error> {
+        page: PageRequest,
+    ) -> Result<Page<ShelfSummary>, Error> {
+        let limit = check_page_limit(page.limit)?;
         let user_id = self.get_or_create_user(user).await?;
-        let rows = self.db.list_shelves(user_id, archived).await?;
-        Ok(rows.into_iter().map(summary).collect())
+        // One extra row is read, to know whether a next page exists.
+        let rows = self
+            .db
+            .list_shelves(user_id, archived, page.cursor, i64::from(limit) + 1)
+            .await?;
+        Ok(page_of(
+            rows.into_iter().map(summary).collect(),
+            limit,
+            |shelf: &ShelfSummary| shelf.id,
+        ))
     }
 }
 
