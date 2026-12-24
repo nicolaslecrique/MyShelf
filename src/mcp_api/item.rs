@@ -54,14 +54,6 @@ struct ItemId {
     id: Uuid,
 }
 
-/// The parameters of `get_item`.
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct GetItem {
-    /// The item's id.
-    id: Uuid,
-}
-
 /// How `search_items` orders its results.
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -322,7 +314,7 @@ impl MyShelf {
     async fn get_item(
         &self,
         user: AuthUser,
-        Parameters(params): Parameters<GetItem>,
+        Parameters(params): Parameters<ItemId>,
     ) -> Result<Json<Item>, String> {
         let item = self
             .core
