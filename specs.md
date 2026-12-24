@@ -65,7 +65,7 @@ We use envelop encryption:
     - user, id, metadata
     - user_shelf, encrypted_shelf_key, user_id, shelf_id
     - shelf: id, encrypted_name, encrypted_description, encrypted_jsonschema, metadata
-    - item: id, encrypted_title, encrypted_json_content, metadata, shelf_id
+    - item: id, encrypted_name, encrypted_json_content, metadata, shelf_id
 
 - when we store an item, we serialize with MessagePack, compress with Zstd, encrypt with the shelf key, then store it
 - json should be less than 1MB (at reception, before any optimization)
@@ -79,24 +79,24 @@ We use envelop encryption:
 - modify a shelf (id, name, description, json schema) -> id + all data
 - archive a shelf (id) -> ack. prevent any other operation on it
 - unarchive shelf (id) -> ack
-- list shelves -> list[id, name, description, metadata]
-- list archived shelves -> list[id, name, description, metadata]
+- list shelves (limit, cursor) -> page of [id, name, description, metadata], with next_cursor
+- list archived shelves (limit, cursor) -> page of [id, name, description, metadata], with next_cursor
 - get shelf (id) ->  id + all data
 
 #### item
 
-- create item (shelf_id, title, json_content) -> id, all data
-- modify item (id, title, json_content) -> id, all data
+- create item (shelf_id, name, json_content) -> id, all data
+- modify item (id, name, json_content) -> id, all data
 - archive item (id) -> ack. prevent any other operation on it
 - unarchive item (id) -> ack
-- search items (shelf_id, search_query, max_results, with_content) -> sorted list[id, title, description, data (if requested), metadata], paginated. pagination size depends on payload size.
-- list archived items (shelf_id) -> list[id, title, description], paginated.
+- search items (shelf_id, search_query optional, sort optional, limit, cursor, with_content) -> page of [id, name, description, data (if requested), metadata], with next_cursor. Without search_query, lists all active items. `sort` orders by creation or update date, ascending or descending (`created_asc`, `created_desc`, `updated_asc`, `updated_desc`); default: `updated_desc` (most recently updated first). `next_cursor` is an opaque string encoding the sort and the position of the page's last item: pass it back unchanged, with the same `sort`.
+- list archived items (shelf_id, limit, cursor) -> page of [id, name, description], with next_cursor.
 - get item (shelf_id, id) -> all item data
 
 
 ### Search
 
-We load only title / description of all items of the shelf, decrypt them, then do a basic search (contains).
+We load only name / description of all items of the shelf, decrypt them, then do a basic search (contains).
 
 
 ### Schema migration
@@ -142,7 +142,7 @@ Monitoring.
 - json migration when schema changes (probably using Jsonata), for now, the new jsonschema should be compatible with the current jsons.
 - get filtered list of shelf (search shelves)
 - ability to filter items in search using json query (probably jsonpath)
-- ability to filter items in search within title, description or json content (tantivy, rapidfuzz)
+- ability to filter items in search within name, description or json content (tantivy, rapidfuzz)
 - additional isolation using Row Level Security
 - using blind index for more efficient search in DB
 - using things like rockDB for more optimal get/update of data

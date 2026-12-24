@@ -8,6 +8,8 @@ publish = false
 [dependencies]
 anyhow = "1.0.105"
 axum = "0.8.9"
+# Encodes the opaque pagination cursors (URL-safe base64 of JSON).
+base64 = "0.22.1"
 figment = { version = "0.10.19", features = ["toml", "env"] }
 # Checks the JSON Schemas of shelves. No default features: they fetch remote
 # `$ref`s over HTTP or from files, which a server must never do for its users.

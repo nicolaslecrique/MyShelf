@@ -71,7 +71,7 @@ impl Db {
     }
 
     /// The user's archived shelves, or their other (active) shelves, oldest
-    /// first.
+    /// first, starting after `cursor`, at most `limit`.
     ///
     /// # Errors
     /// Returns an error if the database can't be reached.
@@ -79,17 +79,24 @@ impl Db {
         &self,
         user_id: Uuid,
         archived: bool,
+        cursor: Option<Uuid>,
+        limit: i64,
     ) -> Result<Vec<ShelfSummaryRow>, Error> {
-        // Ids are `uuidv7()`s: ordering by id lists the oldest shelves first.
+        // Ids are `uuidv7()`s: ordering by id lists the oldest shelves first,
+        // and `s.id > $3` continues right after the previous page's last one.
         sqlx::query_as!(
             ShelfSummaryRow,
             "SELECT s.id, s.name, s.description,
                     s.created_at, s.updated_at, s.archived_at
              FROM user_shelves us JOIN shelves s ON s.id = us.shelf_id
              WHERE us.user_id = $1 AND (s.archived_at IS NOT NULL) = $2
-             ORDER BY s.id",
+               AND ($3::uuid IS NULL OR s.id > $3)
+             ORDER BY s.id
+             LIMIT $4",
             user_id,
             archived,
+            cursor,
+            limit,
         )
         .fetch_all(&self.pool)
         .await

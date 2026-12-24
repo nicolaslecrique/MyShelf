@@ -15,6 +15,7 @@ use crate::config::DatabaseConfig;
 
 // Private: only the core (this module and its children) can use the database.
 mod db;
+pub mod items;
 pub mod schema;
 pub mod shelves;
 
@@ -33,8 +34,13 @@ pub enum Error {
     /// The user has no shelf with this id (or someone else does, which they
     /// must not learn).
     ShelfNotFound(Uuid),
+    /// The user has no item with this id (or someone else does, which they
+    /// must not learn).
+    ItemNotFound(Uuid),
     /// The shelf is archived, so it can't be changed.
     ShelfArchived(Uuid),
+    /// The item is archived, so it can't be changed.
+    ItemArchived(Uuid),
     /// A value sent is not acceptable; says which and why.
     Invalid(String),
     /// The database failed. The cause is for the logs only: it is of no use
@@ -46,9 +52,14 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ShelfNotFound(id) => write!(f, "No shelf with id {id}."),
+            Self::ItemNotFound(id) => write!(f, "No item with id {id}."),
             Self::ShelfArchived(id) => write!(
                 f,
                 "Shelf {id} is archived, so it can't be changed: unarchive it first."
+            ),
+            Self::ItemArchived(id) => write!(
+                f,
+                "Item {id} is archived, so it can't be changed: unarchive it first."
             ),
             Self::Invalid(reason) => f.write_str(reason),
             Self::Storage(_) => {
@@ -62,6 +73,26 @@ impl From<db::Error> for Error {
     fn from(error: db::Error) -> Self {
         Self::Storage(error.into())
     }
+}
+
+/// How to page through a list: `limit` items per call, starting after
+/// `cursor`.
+pub struct PageRequest {
+    /// Items per call. `None` for the default limit.
+    pub limit: Option<u32>,
+    /// The `next_cursor` of the previous page. `None` to start at the
+    /// beginning of the list.
+    pub cursor: Option<Uuid>,
+}
+
+/// One page of a list. `C` is the cursor type: the id of the page's last
+/// item for id-ordered lists, an opaque string for search results.
+pub struct Page<T, C = Uuid> {
+    /// The items of this page, at most the requested `limit`.
+    pub items: Vec<T>,
+    /// The cursor to pass to get the next page, `None` when this is the last
+    /// page.
+    pub next_cursor: Option<C>,
 }
 
 impl Core {
@@ -85,5 +116,66 @@ impl Core {
             .db
             .get_or_create_user(&user.issuer, &user.subject)
             .await?)
+    }
+}
+
+/// Longest name of a shelf or an item, in characters.
+pub(crate) const MAX_NAME_CHARS: usize = 200;
+
+/// The name, without the spaces around it.
+pub(crate) fn check_name(name: &str) -> Result<&str, Error> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::Invalid("The name can't be empty.".to_string()));
+    }
+    check_length("name", name, MAX_NAME_CHARS)?;
+    Ok(name)
+}
+
+pub(crate) fn check_length(field: &str, value: &str, max_chars: usize) -> Result<(), Error> {
+    let chars = value.chars().count();
+    if chars > max_chars {
+        return Err(Error::Invalid(format!(
+            "The {field} is too long: {chars} characters, the maximum is {max_chars}."
+        )));
+    }
+    Ok(())
+}
+
+/// How many items a list returns when `limit` is left out.
+const DEFAULT_PAGE_LIMIT: u32 = 50;
+/// Most items a list can return in one call.
+const MAX_PAGE_LIMIT: u32 = 200;
+
+/// The `limit` of a page request: the default when left out.
+///
+/// # Errors
+/// `Invalid` if the limit is 0 or larger than `MAX_PAGE_LIMIT`.
+pub(crate) fn check_page_limit(limit: Option<u32>) -> Result<u32, Error> {
+    match limit {
+        Some(0) => Err(Error::Invalid("The limit must be at least 1.".to_string())),
+        Some(limit) if limit > MAX_PAGE_LIMIT => Err(Error::Invalid(format!(
+            "The limit is too large: {limit}, the maximum is {MAX_PAGE_LIMIT}."
+        ))),
+        Some(limit) => Ok(limit),
+        None => Ok(DEFAULT_PAGE_LIMIT),
+    }
+}
+
+/// The page of a list read with one extra row (`limit + 1`): at most `limit`
+/// items, and the cursor of the next page when more rows exist, computed by
+/// `cursor_of` from the page's last item.
+pub(crate) fn page_of<T, C>(
+    mut rows: Vec<T>,
+    limit: u32,
+    cursor_of: impl Fn(&T) -> C,
+) -> Page<T, C> {
+    let has_more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    // `has_more` means `limit` rows remain, and `limit` is at least 1.
+    let next_cursor = has_more.then(|| cursor_of(rows.last().expect("limit is at least 1")));
+    Page {
+        items: rows,
+        next_cursor,
     }
 }

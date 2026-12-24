@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id, s.name, s.description,\n                    s.created_at, s.updated_at, s.archived_at\n             FROM user_shelves us JOIN shelves s ON s.id = us.shelf_id\n             WHERE us.user_id = $1 AND (s.archived_at IS NOT NULL) = $2\n             ORDER BY s.id",
+  "query": "SELECT i.id, i.shelf_id, i.name,\n                            i.created_at, i.updated_at, i.archived_at\n                     FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id\n                     WHERE us.user_id = $1 AND i.shelf_id = $2\n                       AND i.archived_at IS NULL\n                       AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)\n                       AND ($4::timestamptz IS NULL OR (i.updated_at, i.id) < ($4, $5))\n                     ORDER BY i.updated_at DESC, i.id DESC\n                     LIMIT $6",
   "describe": {
     "columns": [
       {
@@ -9,30 +9,30 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "shelves",
+            "table": "items",
             "name": "id"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "name",
-        "type_info": "Text",
+        "name": "shelf_id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "shelves",
-            "name": "name"
+            "table": "items",
+            "name": "shelf_id"
           }
         }
       },
       {
         "ordinal": 2,
-        "name": "description",
+        "name": "name",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "shelves",
-            "name": "description"
+            "table": "items",
+            "name": "name"
           }
         }
       },
@@ -42,7 +42,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "shelves",
+            "table": "items",
             "name": "created_at"
           }
         }
@@ -53,7 +53,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "shelves",
+            "table": "items",
             "name": "updated_at"
           }
         }
@@ -64,7 +64,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "shelves",
+            "table": "items",
             "name": "archived_at"
           }
         }
@@ -73,7 +73,11 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Bool"
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
       ]
     },
     "nullable": [
@@ -85,5 +89,5 @@
       true
     ]
   },
-  "hash": "54da198f427051dbf0bdd5b88a977ebae4c44ce4c945da8bc67e13eb0c42ca8a"
+  "hash": "bf8df7da482d6f88fd8326a96abbed702be4480ccabce0b5854b67472b45eeba"
 }

@@ -139,12 +139,71 @@ async fn created_shelves_can_be_listed_and_read(db: PgPool) {
     assert_eq!(ok(&client, "get_shelf", json!({ "id": id })).await, shelf);
     assert_eq!(
         ok(&client, "list_shelves", json!({})).await,
-        json!({ "shelves": [summary(&shelf)] })
+        json!({ "shelves": [summary(&shelf)], "next_cursor": null })
     );
     assert_eq!(
         ok(&client, "list_archived_shelves", json!({})).await,
-        json!({ "shelves": [] })
+        json!({ "shelves": [], "next_cursor": null })
     );
+}
+
+/// Lists come one page at a time: `limit` shelves per call, and `next_cursor`
+/// to pass as `cursor` for the following page, until it is `null`.
+#[sqlx::test(migrations = false)]
+async fn lists_are_paginated_with_a_cursor(db: PgPool) {
+    let provider = FakeProvider::start().await;
+    let server = TestServer::start(&provider, &db).await;
+    let client = server.connect(&provider).await;
+
+    let mut ids = Vec::new();
+    for name in ["A", "B", "C", "D", "E"] {
+        ids.push(create(&client, name).await["id"].clone());
+    }
+    let listed = |page: &Value| {
+        page["shelves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|shelf| shelf["id"].clone())
+            .collect::<Vec<_>>()
+    };
+
+    // Pages of 2, 2 and 1.
+    let page1 = ok(&client, "list_shelves", json!({ "limit": 2 })).await;
+    assert_eq!(listed(&page1), ids[0..2].to_vec());
+    assert_eq!(page1["next_cursor"], ids[1]);
+    let page2 = ok(
+        &client,
+        "list_shelves",
+        json!({ "limit": 2, "cursor": page1["next_cursor"] }),
+    )
+    .await;
+    assert_eq!(listed(&page2), ids[2..4].to_vec());
+    assert_eq!(page2["next_cursor"], ids[3]);
+    let page3 = ok(
+        &client,
+        "list_shelves",
+        json!({ "limit": 2, "cursor": page2["next_cursor"] }),
+    )
+    .await;
+    assert_eq!(listed(&page3), ids[4..5].to_vec());
+    assert_eq!(page3["next_cursor"], Value::Null);
+
+    // The archived list pages the same way.
+    for id in &ids[0..3] {
+        ok(&client, "archive_shelf", json!({ "id": id })).await;
+    }
+    let page1 = ok(&client, "list_archived_shelves", json!({ "limit": 2 })).await;
+    assert_eq!(listed(&page1), ids[0..2].to_vec());
+    assert_eq!(page1["next_cursor"], ids[1]);
+    let page2 = ok(
+        &client,
+        "list_archived_shelves",
+        json!({ "limit": 2, "cursor": page1["next_cursor"] }),
+    )
+    .await;
+    assert_eq!(listed(&page2), ids[2..3].to_vec());
+    assert_eq!(page2["next_cursor"], Value::Null);
 }
 
 /// The rest of user story 1: rename the shelf, then add a property to its
@@ -220,11 +279,11 @@ async fn archived_shelves_are_read_only_until_unarchived(db: PgPool) {
 
     assert_eq!(
         ok(&client, "list_shelves", json!({})).await,
-        json!({ "shelves": [] })
+        json!({ "shelves": [], "next_cursor": null })
     );
     assert_eq!(
         ok(&client, "list_archived_shelves", json!({})).await,
-        json!({ "shelves": [archived] })
+        json!({ "shelves": [archived], "next_cursor": null })
     );
     let read = ok(&client, "get_shelf", json!({ "id": id })).await;
     assert_eq!(read["metadata"]["archived_at"], *archived_at);
@@ -242,7 +301,7 @@ async fn archived_shelves_are_read_only_until_unarchived(db: PgPool) {
     assert_eq!(unarchived, summary(&shelf));
     assert_eq!(
         ok(&client, "list_shelves", json!({})).await,
-        json!({ "shelves": [unarchived] })
+        json!({ "shelves": [unarchived], "next_cursor": null })
     );
     // Unarchiving an active shelf changes nothing either.
     assert_eq!(
@@ -367,7 +426,7 @@ async fn users_only_reach_their_own_shelves(db: PgPool) {
 
     assert_eq!(
         ok(&bob, "list_shelves", json!({})).await,
-        json!({ "shelves": [] })
+        json!({ "shelves": [], "next_cursor": null })
     );
     for (tool, arguments) in [
         ("get_shelf", json!({ "id": id })),
