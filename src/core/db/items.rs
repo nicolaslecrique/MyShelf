@@ -6,6 +6,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{Db, Error};
+use crate::core::items::ItemSort;
 
 /// An item, as stored.
 pub struct ItemRow {
@@ -165,12 +166,22 @@ impl Db {
     }
 
     /// The active items of one of the user's shelves whose name contains
-    /// `search_query` (case-insensitive substring), oldest first, starting
-    /// after `cursor`, at most `limit`. A `None` query matches every active
-    /// item.
+    /// `search_query` (case-insensitive substring), ordered by `sort`,
+    /// starting after `cursor`, at most `limit`. A `None` query matches every
+    /// active item.
+    ///
+    /// `cursor` is the sort key (`created_at` or `updated_at`, per `sort`)
+    /// and id of the previous page's last item: the keyset condition
+    /// continues right after it. Each order is total (ties on the key are
+    /// broken by id), so no row is skipped or repeated between pages, unless
+    /// an update-based key changes between pages.
     ///
     /// `strpos` rather than `ILIKE`: the query is a plain substring, so its
     /// `%` and `_` mean themselves, not wildcards.
+    ///
+    /// The default order (`UpdatedDesc`) is served by
+    /// `items_shelf_updated_idx`; the other orders sort one shelf's items in
+    /// memory, which is cheap at this scale.
     ///
     /// # Errors
     /// Returns an error if the database can't be reached.
@@ -179,30 +190,101 @@ impl Db {
         user_id: Uuid,
         shelf_id: Uuid,
         search_query: Option<&str>,
-        cursor: Option<Uuid>,
+        sort: ItemSort,
+        cursor: Option<(OffsetDateTime, Uuid)>,
         limit: i64,
     ) -> Result<Vec<ItemRow>, Error> {
-        // Ids are `uuidv7()`s: ordering by id lists the oldest items first,
-        // and `i.id > $4` continues right after the previous page's last item.
-        sqlx::query_as!(
-            ItemRow,
-            "SELECT i.id, i.shelf_id, i.name, i.json_content,
-                    i.created_at, i.updated_at, i.archived_at
-             FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
-             WHERE us.user_id = $1 AND i.shelf_id = $2
-               AND i.archived_at IS NULL
-               AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
-               AND ($4::uuid IS NULL OR i.id > $4)
-             ORDER BY i.id
-             LIMIT $5",
-            user_id,
-            shelf_id,
-            search_query,
-            cursor,
-            limit,
-        )
-        .fetch_all(&self.pool)
-        .await
+        let (key, id) = cursor.unzip();
+        match sort {
+            ItemSort::CreatedAsc => {
+                sqlx::query_as!(
+                    ItemRow,
+                    "SELECT i.id, i.shelf_id, i.name, i.json_content,
+                            i.created_at, i.updated_at, i.archived_at
+                     FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     WHERE us.user_id = $1 AND i.shelf_id = $2
+                       AND i.archived_at IS NULL
+                       AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
+                       AND ($4::timestamptz IS NULL OR (i.created_at, i.id) > ($4, $5))
+                     ORDER BY i.created_at, i.id
+                     LIMIT $6",
+                    user_id,
+                    shelf_id,
+                    search_query,
+                    key,
+                    id,
+                    limit,
+                )
+                .fetch_all(&self.pool)
+                .await
+            }
+            ItemSort::CreatedDesc => {
+                sqlx::query_as!(
+                    ItemRow,
+                    "SELECT i.id, i.shelf_id, i.name, i.json_content,
+                            i.created_at, i.updated_at, i.archived_at
+                     FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     WHERE us.user_id = $1 AND i.shelf_id = $2
+                       AND i.archived_at IS NULL
+                       AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
+                       AND ($4::timestamptz IS NULL OR (i.created_at, i.id) < ($4, $5))
+                     ORDER BY i.created_at DESC, i.id DESC
+                     LIMIT $6",
+                    user_id,
+                    shelf_id,
+                    search_query,
+                    key,
+                    id,
+                    limit,
+                )
+                .fetch_all(&self.pool)
+                .await
+            }
+            ItemSort::UpdatedAsc => {
+                sqlx::query_as!(
+                    ItemRow,
+                    "SELECT i.id, i.shelf_id, i.name, i.json_content,
+                            i.created_at, i.updated_at, i.archived_at
+                     FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     WHERE us.user_id = $1 AND i.shelf_id = $2
+                       AND i.archived_at IS NULL
+                       AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
+                       AND ($4::timestamptz IS NULL OR (i.updated_at, i.id) > ($4, $5))
+                     ORDER BY i.updated_at, i.id
+                     LIMIT $6",
+                    user_id,
+                    shelf_id,
+                    search_query,
+                    key,
+                    id,
+                    limit,
+                )
+                .fetch_all(&self.pool)
+                .await
+            }
+            ItemSort::UpdatedDesc => {
+                sqlx::query_as!(
+                    ItemRow,
+                    "SELECT i.id, i.shelf_id, i.name, i.json_content,
+                            i.created_at, i.updated_at, i.archived_at
+                     FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     WHERE us.user_id = $1 AND i.shelf_id = $2
+                       AND i.archived_at IS NULL
+                       AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
+                       AND ($4::timestamptz IS NULL OR (i.updated_at, i.id) < ($4, $5))
+                     ORDER BY i.updated_at DESC, i.id DESC
+                     LIMIT $6",
+                    user_id,
+                    shelf_id,
+                    search_query,
+                    key,
+                    id,
+                    limit,
+                )
+                .fetch_all(&self.pool)
+                .await
+            }
+        }
         .map_err(Error::from)
     }
 
@@ -216,28 +298,101 @@ impl Db {
         user_id: Uuid,
         shelf_id: Uuid,
         search_query: Option<&str>,
-        cursor: Option<Uuid>,
+        sort: ItemSort,
+        cursor: Option<(OffsetDateTime, Uuid)>,
         limit: i64,
     ) -> Result<Vec<ItemSummaryRow>, Error> {
-        sqlx::query_as!(
-            ItemSummaryRow,
-            "SELECT i.id, i.shelf_id, i.name,
-                    i.created_at, i.updated_at, i.archived_at
-             FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
-             WHERE us.user_id = $1 AND i.shelf_id = $2
-               AND i.archived_at IS NULL
-               AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
-               AND ($4::uuid IS NULL OR i.id > $4)
-             ORDER BY i.id
-             LIMIT $5",
-            user_id,
-            shelf_id,
-            search_query,
-            cursor,
-            limit,
-        )
-        .fetch_all(&self.pool)
-        .await
+        let (key, id) = cursor.unzip();
+        match sort {
+            ItemSort::CreatedAsc => {
+                sqlx::query_as!(
+                    ItemSummaryRow,
+                    "SELECT i.id, i.shelf_id, i.name,
+                            i.created_at, i.updated_at, i.archived_at
+                     FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     WHERE us.user_id = $1 AND i.shelf_id = $2
+                       AND i.archived_at IS NULL
+                       AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
+                       AND ($4::timestamptz IS NULL OR (i.created_at, i.id) > ($4, $5))
+                     ORDER BY i.created_at, i.id
+                     LIMIT $6",
+                    user_id,
+                    shelf_id,
+                    search_query,
+                    key,
+                    id,
+                    limit,
+                )
+                .fetch_all(&self.pool)
+                .await
+            }
+            ItemSort::CreatedDesc => {
+                sqlx::query_as!(
+                    ItemSummaryRow,
+                    "SELECT i.id, i.shelf_id, i.name,
+                            i.created_at, i.updated_at, i.archived_at
+                     FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     WHERE us.user_id = $1 AND i.shelf_id = $2
+                       AND i.archived_at IS NULL
+                       AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
+                       AND ($4::timestamptz IS NULL OR (i.created_at, i.id) < ($4, $5))
+                     ORDER BY i.created_at DESC, i.id DESC
+                     LIMIT $6",
+                    user_id,
+                    shelf_id,
+                    search_query,
+                    key,
+                    id,
+                    limit,
+                )
+                .fetch_all(&self.pool)
+                .await
+            }
+            ItemSort::UpdatedAsc => {
+                sqlx::query_as!(
+                    ItemSummaryRow,
+                    "SELECT i.id, i.shelf_id, i.name,
+                            i.created_at, i.updated_at, i.archived_at
+                     FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     WHERE us.user_id = $1 AND i.shelf_id = $2
+                       AND i.archived_at IS NULL
+                       AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
+                       AND ($4::timestamptz IS NULL OR (i.updated_at, i.id) > ($4, $5))
+                     ORDER BY i.updated_at, i.id
+                     LIMIT $6",
+                    user_id,
+                    shelf_id,
+                    search_query,
+                    key,
+                    id,
+                    limit,
+                )
+                .fetch_all(&self.pool)
+                .await
+            }
+            ItemSort::UpdatedDesc => {
+                sqlx::query_as!(
+                    ItemSummaryRow,
+                    "SELECT i.id, i.shelf_id, i.name,
+                            i.created_at, i.updated_at, i.archived_at
+                     FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     WHERE us.user_id = $1 AND i.shelf_id = $2
+                       AND i.archived_at IS NULL
+                       AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
+                       AND ($4::timestamptz IS NULL OR (i.updated_at, i.id) < ($4, $5))
+                     ORDER BY i.updated_at DESC, i.id DESC
+                     LIMIT $6",
+                    user_id,
+                    shelf_id,
+                    search_query,
+                    key,
+                    id,
+                    limit,
+                )
+                .fetch_all(&self.pool)
+                .await
+            }
+        }
         .map_err(Error::from)
     }
 

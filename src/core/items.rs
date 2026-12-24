@@ -11,6 +11,8 @@
 // so that two at once can't undo each other's changes, or change an item just
 // archived (or in a shelf just archived).
 
+use base64::Engine;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -66,13 +68,80 @@ pub struct ItemChanges {
     pub json_content: Option<Map<String, Value>>,
 }
 
+/// How a search orders its results. Each order is total: items sharing the
+/// sort key (e.g. the same `updated_at`) are ordered by id.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemSort {
+    /// Oldest created first.
+    CreatedAsc,
+    /// Newest created first.
+    CreatedDesc,
+    /// Least recently updated first.
+    UpdatedAsc,
+    /// Most recently updated first.
+    #[default]
+    UpdatedDesc,
+}
+
+impl ItemSort {
+    /// The timestamp this order sorts by: an item's `created_at` or
+    /// `updated_at`.
+    fn key_of(self, metadata: &Metadata) -> OffsetDateTime {
+        match self {
+            Self::CreatedAsc | Self::CreatedDesc => metadata.created_at,
+            Self::UpdatedAsc | Self::UpdatedDesc => metadata.updated_at,
+        }
+    }
+}
+
+/// A search cursor, decoded: the order of the search and the position of the
+/// previous page's last item in it. Clients only ever see it encoded as an
+/// opaque string, which they pass back unchanged.
+#[derive(Serialize, Deserialize)]
+struct SearchCursor {
+    /// The order the search was run with; a cursor only works with it.
+    sort: ItemSort,
+    /// The sort key of the page's last item (`created_at` or `updated_at`,
+    /// per `sort`).
+    key: OffsetDateTime,
+    /// The id of the page's last item, breaking ties on `key`.
+    id: Uuid,
+}
+
+/// The cursor as clients see it: URL-safe base64 of the JSON payload.
+fn encode_cursor(cursor: &SearchCursor) -> String {
+    // Serializing this plain data cannot fail.
+    let json = serde_json::to_vec(cursor).expect("serializing a search cursor");
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json)
+}
+
+fn decode_cursor(text: &str) -> Result<SearchCursor, Error> {
+    let invalid = || {
+        Error::Invalid(
+            "The cursor is invalid: pass the next_cursor of a previous search_items call, unchanged."
+                .to_string(),
+        )
+    };
+    let json = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(text)
+        .map_err(|_| invalid())?;
+    serde_json::from_slice(&json).map_err(|_| invalid())
+}
+
 /// How to search items of a shelf.
 pub struct ItemSearch {
     pub shelf_id: Uuid,
     /// What to look for in the items' names. `None` lists every active item
     /// of the shelf.
     pub search_query: Option<String>,
-    pub page: PageRequest,
+    /// How to order the results.
+    pub sort: ItemSort,
+    /// Items per call. `None` for the default limit.
+    pub limit: Option<u32>,
+    /// The `next_cursor` of a previous call, as the opaque string it gave.
+    /// `None` to start at the beginning of the results.
+    pub cursor: Option<String>,
     pub with_content: bool,
 }
 
@@ -207,22 +276,40 @@ impl Core {
         Ok(summary(row))
     }
 
-    /// Searches the active items of one of the user's active shelves, oldest
-    /// first: by name (case-insensitive substring) when `search_query` is
+    /// Searches the active items of one of the user's active shelves, ordered
+    /// by `sort`: by name (case-insensitive substring) when `search_query` is
     /// given, every active item when it is `None`. Returns one page;
     /// `next_cursor` gives the following one. Without `with_content`, the
     /// content is not read from the database and each result's
     /// `json_content` is empty.
     ///
+    /// The cursor is opaque: it encodes the order and the position of the
+    /// previous page's last item, and only works with the same `sort`. Pages
+    /// are keyset-paginated on the sort key and id, so with a creation-based
+    /// order, items added or archived between two calls neither skip nor
+    /// repeat. With an update-based order, an item changed between two calls
+    /// moves to its new position, and a page boundary can repeat or skip it.
+    ///
     /// # Errors
-    /// `ShelfNotFound`, `ShelfArchived`, `Invalid` (a `limit` out of range)
-    /// or `Storage` if the database fails.
+    /// `ShelfNotFound`, `ShelfArchived`, `Invalid` (a `limit` out of range,
+    /// an invalid cursor, or a cursor returned for another `sort`) or
+    /// `Storage` if the database fails.
     pub async fn search_items(
         &self,
         user: &AuthUser,
         search: ItemSearch,
-    ) -> Result<Page<Item>, Error> {
-        let limit = check_page_limit(search.page.limit)?;
+    ) -> Result<Page<Item, String>, Error> {
+        let limit = check_page_limit(search.limit)?;
+        let sort = search.sort;
+        let cursor = search.cursor.as_deref().map(decode_cursor).transpose()?;
+        if let Some(cursor) = &cursor
+            && cursor.sort != sort
+        {
+            return Err(Error::Invalid(
+                "The cursor was returned for a different sort: pass the same sort as the call that returned it."
+                    .to_string(),
+            ));
+        }
         let user_id = self.get_or_create_user(user).await?;
         // The shelf must be the user's and active. This is a read: if the
         // shelf is archived right after this check, the search still runs on
@@ -237,13 +324,15 @@ impl Core {
         }
 
         // One extra row is read, to know whether a next page exists.
+        let position = cursor.map(|cursor| (cursor.key, cursor.id));
         let rows = if search.with_content {
             self.db
                 .search_items(
                     user_id,
                     search.shelf_id,
                     search.search_query.as_deref(),
-                    search.page.cursor,
+                    sort,
+                    position,
                     i64::from(limit) + 1,
                 )
                 .await?
@@ -256,7 +345,8 @@ impl Core {
                     user_id,
                     search.shelf_id,
                     search.search_query.as_deref(),
-                    search.page.cursor,
+                    sort,
+                    position,
                     i64::from(limit) + 1,
                 )
                 .await?
@@ -264,7 +354,13 @@ impl Core {
                 .map(item_without_content)
                 .collect()
         };
-        Ok(page_of(rows, limit, |item: &Item| item.id))
+        Ok(page_of(rows, limit, |item: &Item| {
+            encode_cursor(&SearchCursor {
+                sort,
+                key: sort.key_of(&item.metadata),
+                id: item.id,
+            })
+        }))
     }
 
     /// The user's archived items in one of their shelves, oldest first,

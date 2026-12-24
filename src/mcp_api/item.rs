@@ -62,6 +62,31 @@ struct GetItem {
     id: Uuid,
 }
 
+/// How `search_items` orders its results.
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Sort {
+    /// Oldest created first.
+    CreatedAsc,
+    /// Newest created first.
+    CreatedDesc,
+    /// Least recently updated first.
+    UpdatedAsc,
+    /// Most recently updated first.
+    UpdatedDesc,
+}
+
+impl From<Sort> for items::ItemSort {
+    fn from(sort: Sort) -> Self {
+        match sort {
+            Sort::CreatedAsc => Self::CreatedAsc,
+            Sort::CreatedDesc => Self::CreatedDesc,
+            Sort::UpdatedAsc => Self::UpdatedAsc,
+            Sort::UpdatedDesc => Self::UpdatedDesc,
+        }
+    }
+}
+
 /// The parameters of `search_items`.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -71,11 +96,14 @@ struct SearchItems {
     /// What to look for in the items' names (case-insensitive substring).
     /// Leave out to list all the active items of the shelf.
     search_query: Option<String>,
+    /// How to order the results. Leave out for most recently updated first.
+    sort: Option<Sort>,
     /// Maximum number of results per call. Leave out for a default limit.
     limit: Option<u32>,
-    /// The `next_cursor` of a previous call, to get the following page. Leave
-    /// out to start from the oldest items.
-    cursor: Option<Uuid>,
+    /// The `next_cursor` of a previous call, to get the following page. It is
+    /// opaque: pass it back unchanged, with the same `sort`. Leave out to
+    /// start from the first results.
+    cursor: Option<String>,
     /// Whether to include each item's `json_content` in the results. Leave out
     /// to get names only (faster, less data).
     with_content: Option<bool>,
@@ -133,9 +161,9 @@ struct ItemList {
 #[derive(Serialize, JsonSchema)]
 struct ItemSearchList {
     items: Vec<Item>,
-    /// Pass as `cursor` to get the next page. `null` when this is the last
-    /// page.
-    next_cursor: Option<Uuid>,
+    /// Pass as `cursor` to get the next page, with the same `sort`. `null`
+    /// when this is the last page.
+    next_cursor: Option<String>,
 }
 
 // Each module's tools get their own `#[tool_router]`, generating a router
@@ -225,12 +253,15 @@ impl MyShelf {
         Ok(Json(item.into()))
     }
 
-    /// Search the active items of a shelf, oldest first: by name
-    /// (case-insensitive substring) when `search_query` is given, all of them
-    /// when it is left out. Returns one page per call: keep calling with
-    /// `next_cursor` as `cursor` until it is `null` to see every result. Set
-    /// `with_content` to include each item's `json_content`; leave it out for
-    /// names only.
+    /// Search the active items of a shelf: by name (case-insensitive
+    /// substring) when `search_query` is given, all of them when it is left
+    /// out. Results are ordered by `sort`, most recently updated first by
+    /// default. Returns one page per call: keep calling with `next_cursor`
+    /// as `cursor` (and the same `sort`) until it is `null` to see every
+    /// result. With an update-based `sort`, an item changed between two calls
+    /// moves to its new position, so a page boundary can repeat or skip it.
+    /// Set `with_content` to include each item's `json_content`; leave it out
+    /// for names only.
     #[tool]
     async fn search_items(
         &self,
@@ -240,10 +271,11 @@ impl MyShelf {
         let search = items::ItemSearch {
             shelf_id: params.shelf_id,
             search_query: params.search_query,
-            page: PageRequest {
-                limit: params.limit,
-                cursor: params.cursor,
-            },
+            sort: params
+                .sort
+                .map_or_else(items::ItemSort::default, items::ItemSort::from),
+            limit: params.limit,
+            cursor: params.cursor,
             with_content: params.with_content.unwrap_or(false),
         };
         let results = self

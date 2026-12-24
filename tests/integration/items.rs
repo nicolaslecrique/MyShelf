@@ -94,6 +94,16 @@ fn summary(item: &Value) -> Value {
     summary
 }
 
+/// The ids of a page's items, in order.
+fn item_ids(page: &Value) -> Vec<Value> {
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].clone())
+        .collect()
+}
+
 /// A timestamp of a tool result (RFC 3339 text), to compare with another.
 fn time(value: &Value) -> OffsetDateTime {
     let text = value
@@ -187,9 +197,10 @@ async fn created_items_can_be_searched_and_read(db: PgPool) {
 }
 
 /// Search is a plain substring search: `%` and `_` mean themselves, not
-/// wildcards; results are oldest first and limited by `limit`.
+/// wildcards; results are ordered by `sort`, most recently updated first by
+/// default, and limited by `limit`.
 #[sqlx::test(migrations = false)]
-async fn search_is_a_plain_substring_search_oldest_first(db: PgPool) {
+async fn search_is_a_plain_substring_search(db: PgPool) {
     let provider = FakeProvider::start().await;
     let server = TestServer::start(&provider, &db).await;
     let client = server.connect(&provider).await;
@@ -206,16 +217,10 @@ async fn search_is_a_plain_substring_search_oldest_first(db: PgPool) {
         json!({ "shelf_id": shelf["id"], "search_query": "100%" }),
     )
     .await;
-    assert_eq!(
-        found["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["id"].clone())
-            .collect::<Vec<_>>(),
-        vec![first["id"].clone()]
-    );
-    // An empty query matches everything, oldest first.
+    assert_eq!(item_ids(&found), vec![first["id"].clone()]);
+    // An empty query matches everything, most recently updated first (the
+    // default order): never updated, the items follow their creation order,
+    // newest first.
     let found = ok(
         &client,
         "search_items",
@@ -223,19 +228,14 @@ async fn search_is_a_plain_substring_search_oldest_first(db: PgPool) {
     )
     .await;
     assert_eq!(
-        found["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["id"].clone())
-            .collect::<Vec<_>>(),
+        item_ids(&found),
         vec![
-            first["id"].clone(),
+            third["id"].clone(),
             second["id"].clone(),
-            third["id"].clone()
+            first["id"].clone()
         ]
     );
-    // `limit` caps the results, keeping the oldest.
+    // `limit` caps the results, keeping the first of the order.
     let found = ok(
         &client,
         "search_items",
@@ -243,15 +243,11 @@ async fn search_is_a_plain_substring_search_oldest_first(db: PgPool) {
     )
     .await;
     assert_eq!(
-        found["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["id"].clone())
-            .collect::<Vec<_>>(),
-        vec![first["id"].clone(), second["id"].clone()]
+        item_ids(&found),
+        vec![third["id"].clone(), second["id"].clone()]
     );
-    assert_eq!(found["next_cursor"], second["id"]);
+    // The next cursor is an opaque string, not an item id.
+    assert!(found["next_cursor"].is_string());
 }
 
 /// Lists come one page at a time: `limit` items per call, and `next_cursor`
@@ -269,54 +265,76 @@ async fn lists_are_paginated_with_a_cursor(db: PgPool) {
     for name in ["A", "B", "C", "D", "E"] {
         ids.push(create_item(&client, &shelf, name).await["id"].clone());
     }
-    let listed = |page: &Value| {
-        page["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["id"].clone())
-            .collect::<Vec<_>>()
-    };
 
-    // No query: every active item, in pages of 2, 2 and 1.
+    // No query: every active item, most recently updated first (the default
+    // order; never updated, the items follow their creation order, newest
+    // first), in pages of 2, 2 and 1. The cursor is opaque: pass it back
+    // unchanged.
     let page1 = ok(
         &client,
         "search_items",
         json!({ "shelf_id": shelf_id, "limit": 2 }),
     )
     .await;
-    assert_eq!(listed(&page1), ids[0..2].to_vec());
-    assert_eq!(page1["next_cursor"], ids[1]);
+    assert_eq!(item_ids(&page1), vec![ids[4].clone(), ids[3].clone()]);
+    assert!(page1["next_cursor"].is_string());
+    let default_page1_cursor = page1["next_cursor"].clone();
     let page2 = ok(
         &client,
         "search_items",
         json!({ "shelf_id": shelf_id, "limit": 2, "cursor": page1["next_cursor"] }),
     )
     .await;
-    assert_eq!(listed(&page2), ids[2..4].to_vec());
-    assert_eq!(page2["next_cursor"], ids[3]);
+    assert_eq!(item_ids(&page2), vec![ids[2].clone(), ids[1].clone()]);
+    assert!(page2["next_cursor"].is_string());
     let page3 = ok(
         &client,
         "search_items",
         json!({ "shelf_id": shelf_id, "limit": 2, "cursor": page2["next_cursor"] }),
     )
     .await;
-    assert_eq!(listed(&page3), ids[4..5].to_vec());
+    assert_eq!(item_ids(&page3), vec![ids[0].clone()]);
     assert_eq!(page3["next_cursor"], Value::Null);
 
-    // A page boundary is stable: archiving an item of the first page neither
-    // skips nor repeats items of the following pages.
-    ok(&client, "archive_item", json!({ "id": ids[0] })).await;
+    // The same pages, oldest created first.
+    let page1 = ok(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "limit": 2, "sort": "created_asc" }),
+    )
+    .await;
+    assert_eq!(item_ids(&page1), ids[0..2].to_vec());
     let page2 = ok(
         &client,
         "search_items",
-        json!({ "shelf_id": shelf_id, "limit": 2, "cursor": ids[1] }),
+        json!({ "shelf_id": shelf_id, "limit": 2, "sort": "created_asc", "cursor": page1["next_cursor"] }),
     )
     .await;
-    assert_eq!(listed(&page2), ids[2..4].to_vec());
+    assert_eq!(item_ids(&page2), ids[2..4].to_vec());
+    let page3 = ok(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "limit": 2, "sort": "created_asc", "cursor": page2["next_cursor"] }),
+    )
+    .await;
+    assert_eq!(item_ids(&page3), ids[4..5].to_vec());
+    assert_eq!(page3["next_cursor"], Value::Null);
 
-    // The archived list pages the same way.
-    for id in &ids[1..] {
+    // A page boundary is stable: archiving an item of the first page neither
+    // skips nor repeats items of the following pages (archiving leaves
+    // `updated_at` alone).
+    ok(&client, "archive_item", json!({ "id": ids[4] })).await;
+    let page2 = ok(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "limit": 2, "cursor": default_page1_cursor }),
+    )
+    .await;
+    assert_eq!(item_ids(&page2), vec![ids[2].clone(), ids[1].clone()]);
+
+    // The archived list pages the same way, oldest first, its cursor being
+    // the id of the page's last item.
+    for id in &ids[..4] {
         ok(&client, "archive_item", json!({ "id": id })).await;
     }
     let page1 = ok(
@@ -325,7 +343,7 @@ async fn lists_are_paginated_with_a_cursor(db: PgPool) {
         json!({ "shelf_id": shelf_id, "limit": 3 }),
     )
     .await;
-    assert_eq!(listed(&page1), ids[0..3].to_vec());
+    assert_eq!(item_ids(&page1), ids[0..3].to_vec());
     assert_eq!(page1["next_cursor"], ids[2]);
     let page2 = ok(
         &client,
@@ -333,8 +351,102 @@ async fn lists_are_paginated_with_a_cursor(db: PgPool) {
         json!({ "shelf_id": shelf_id, "limit": 3, "cursor": page1["next_cursor"] }),
     )
     .await;
-    assert_eq!(listed(&page2), ids[3..5].to_vec());
+    assert_eq!(item_ids(&page2), ids[3..5].to_vec());
     assert_eq!(page2["next_cursor"], Value::Null);
+}
+
+/// `sort` orders the results by creation or update date, ascending or
+/// descending; the default is most recently updated first. A cursor only
+/// works with the sort that produced it.
+#[sqlx::test(migrations = false)]
+async fn search_sorts_by_creation_or_update_date(db: PgPool) {
+    let provider = FakeProvider::start().await;
+    let server = TestServer::start(&provider, &db).await;
+    let client = server.connect(&provider).await;
+    let shelf = create_shelf(&client, "Movies").await;
+    let shelf_id = shelf["id"].clone();
+
+    let a = create_item(&client, &shelf, "A").await;
+    let b = create_item(&client, &shelf, "B").await;
+    let c = create_item(&client, &shelf, "C").await;
+    // Bump A's `updated_at` above C's.
+    ok(
+        &client,
+        "update_item",
+        json!({ "id": a["id"], "name": "A2" }),
+    )
+    .await;
+
+    // Default, and `updated_desc` explicitly: A (just updated), then C, B.
+    for arguments in [
+        json!({ "shelf_id": shelf_id }),
+        json!({ "shelf_id": shelf_id, "sort": "updated_desc" }),
+    ] {
+        let found = ok(&client, "search_items", arguments).await;
+        assert_eq!(
+            item_ids(&found),
+            vec![a["id"].clone(), c["id"].clone(), b["id"].clone()]
+        );
+    }
+    // `updated_asc`: B, C, A.
+    let found = ok(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "sort": "updated_asc" }),
+    )
+    .await;
+    assert_eq!(
+        item_ids(&found),
+        vec![b["id"].clone(), c["id"].clone(), a["id"].clone()]
+    );
+    // `created_asc`: A, B, C; `created_desc`: C, B, A.
+    let found = ok(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "sort": "created_asc" }),
+    )
+    .await;
+    assert_eq!(
+        item_ids(&found),
+        vec![a["id"].clone(), b["id"].clone(), c["id"].clone()]
+    );
+    let found = ok(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "sort": "created_desc" }),
+    )
+    .await;
+    assert_eq!(
+        item_ids(&found),
+        vec![c["id"].clone(), b["id"].clone(), a["id"].clone()]
+    );
+
+    // A cursor pages with the sort that produced it...
+    let page1 = ok(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "limit": 1, "sort": "created_asc" }),
+    )
+    .await;
+    assert_eq!(item_ids(&page1), vec![a["id"].clone()]);
+    let page2 = ok(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "limit": 1, "sort": "created_asc", "cursor": page1["next_cursor"] }),
+    )
+    .await;
+    assert_eq!(item_ids(&page2), vec![b["id"].clone()]);
+    // ...and is refused with another sort.
+    let message = refused(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "limit": 1, "sort": "updated_desc", "cursor": page1["next_cursor"] }),
+    )
+    .await;
+    assert_eq!(
+        message,
+        "The cursor was returned for a different sort: pass the same sort as the call that returned it."
+    );
 }
 
 /// An update changes only what it is given, and a new content is checked
@@ -626,6 +738,24 @@ async fn invalid_items_are_refused(db: PgPool) {
     )
     .await;
     assert_eq!(message, "The limit must be at least 1.");
+    // A cursor that isn't one, and a sort that doesn't exist.
+    let message = refused(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "cursor": "garbage" }),
+    )
+    .await;
+    assert_eq!(
+        message,
+        "The cursor is invalid: pass the next_cursor of a previous search_items call, unchanged."
+    );
+    let message = refused(
+        &client,
+        "search_items",
+        json!({ "shelf_id": shelf_id, "sort": "newest" }),
+    )
+    .await;
+    assert!(message.contains("unknown variant `newest`"), "{message}");
     assert_eq!(ok(&client, "get_item", json!({ "id": id })).await, item);
 }
 

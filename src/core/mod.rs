@@ -85,13 +85,14 @@ pub struct PageRequest {
     pub cursor: Option<Uuid>,
 }
 
-/// One page of a list.
-pub struct Page<T> {
+/// One page of a list. `C` is the cursor type: the id of the page's last
+/// item for id-ordered lists, an opaque string for search results.
+pub struct Page<T, C = Uuid> {
     /// The items of this page, at most the requested `limit`.
     pub items: Vec<T>,
-    /// The cursor to pass as `PageRequest::cursor` to get the next page,
-    /// `None` when this is the last page.
-    pub next_cursor: Option<Uuid>,
+    /// The cursor to pass to get the next page, `None` when this is the last
+    /// page.
+    pub next_cursor: Option<C>,
 }
 
 impl Core {
@@ -162,15 +163,17 @@ pub(crate) fn check_page_limit(limit: Option<u32>) -> Result<u32, Error> {
 }
 
 /// The page of a list read with one extra row (`limit + 1`): at most `limit`
-/// items, and the cursor of the next page when more rows exist. Ids are
-/// `uuidv7()`s, so lists order by id (oldest first) and the cursor is the id
-/// of the page's last item: the next page continues right after it, even if
-/// rows were added or removed in between.
-pub(crate) fn page_of<T>(mut rows: Vec<T>, limit: u32, id: impl Fn(&T) -> Uuid) -> Page<T> {
+/// items, and the cursor of the next page when more rows exist, computed by
+/// `cursor_of` from the page's last item.
+pub(crate) fn page_of<T, C>(
+    mut rows: Vec<T>,
+    limit: u32,
+    cursor_of: impl Fn(&T) -> C,
+) -> Page<T, C> {
     let has_more = rows.len() > limit as usize;
     rows.truncate(limit as usize);
     // `has_more` means `limit` rows remain, and `limit` is at least 1.
-    let next_cursor = has_more.then(|| id(rows.last().expect("limit is at least 1")));
+    let next_cursor = has_more.then(|| cursor_of(rows.last().expect("limit is at least 1")));
     Page {
         items: rows,
         next_cursor,

@@ -89,7 +89,7 @@ We use envelop encryption:
 - modify item (id, name, json_content) -> id, all data
 - archive item (id) -> ack. prevent any other operation on it
 - unarchive item (id) -> ack
-- search items (shelf_id, search_query optional, limit, cursor, with_content) -> page of [id, name, description, data (if requested), metadata], with next_cursor. Without search_query, lists all active items. Lists are ordered oldest first; the cursor is the id of the page's last item.
+- search items (shelf_id, search_query optional, sort optional, limit, cursor, with_content) -> page of [id, name, description, data (if requested), metadata], with next_cursor. Without search_query, lists all active items. `sort` orders by creation or update date, ascending or descending (`created_asc`, `created_desc`, `updated_asc`, `updated_desc`); default: `updated_desc` (most recently updated first). `next_cursor` is an opaque string encoding the sort and the position of the page's last item: pass it back unchanged, with the same `sort`.
 - list archived items (shelf_id, limit, cursor) -> page of [id, name, description], with next_cursor.
 - get item (shelf_id, id) -> all item data
 
