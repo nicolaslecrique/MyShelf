@@ -165,16 +165,17 @@ async fn created_items_can_be_searched_and_read(db: PgPool) {
         found,
         json!({ "items": [item.clone()], "next_cursor": null })
     );
-    // Without the content: names only, `json_content` is empty.
+    // Without the content: names only, `json_content` is omitted.
     let found = ok(
         &client,
         "search_items",
         json!({ "shelf_id": shelf["id"], "search_query": "love", "with_content": false }),
     )
     .await;
-    let mut expected = item.clone();
-    expected["json_content"] = json!({});
-    assert_eq!(found, json!({ "items": [expected], "next_cursor": null }));
+    assert_eq!(
+        found,
+        json!({ "items": [summary(&item)], "next_cursor": null })
+    );
     // No match, and no archived items yet.
     assert_eq!(
         ok(
@@ -300,21 +301,21 @@ async fn lists_are_paginated_with_a_cursor(db: PgPool) {
     let page1 = ok(
         &client,
         "search_items",
-        json!({ "shelf_id": shelf_id, "limit": 2, "sort": "created_asc" }),
+        json!({ "shelf_id": shelf_id, "limit": 2, "sort": "created_at_asc" }),
     )
     .await;
     assert_eq!(item_ids(&page1), ids[0..2].to_vec());
     let page2 = ok(
         &client,
         "search_items",
-        json!({ "shelf_id": shelf_id, "limit": 2, "sort": "created_asc", "cursor": page1["next_cursor"] }),
+        json!({ "shelf_id": shelf_id, "limit": 2, "sort": "created_at_asc", "cursor": page1["next_cursor"] }),
     )
     .await;
     assert_eq!(item_ids(&page2), ids[2..4].to_vec());
     let page3 = ok(
         &client,
         "search_items",
-        json!({ "shelf_id": shelf_id, "limit": 2, "sort": "created_asc", "cursor": page2["next_cursor"] }),
+        json!({ "shelf_id": shelf_id, "limit": 2, "sort": "created_at_asc", "cursor": page2["next_cursor"] }),
     )
     .await;
     assert_eq!(item_ids(&page3), ids[4..5].to_vec());
@@ -377,10 +378,10 @@ async fn search_sorts_by_creation_or_update_date(db: PgPool) {
     )
     .await;
 
-    // Default, and `updated_desc` explicitly: A (just updated), then C, B.
+    // Default, and `updated_at_desc` explicitly: A (just updated), then C, B.
     for arguments in [
         json!({ "shelf_id": shelf_id }),
-        json!({ "shelf_id": shelf_id, "sort": "updated_desc" }),
+        json!({ "shelf_id": shelf_id, "sort": "updated_at_desc" }),
     ] {
         let found = ok(&client, "search_items", arguments).await;
         assert_eq!(
@@ -388,22 +389,22 @@ async fn search_sorts_by_creation_or_update_date(db: PgPool) {
             vec![a["id"].clone(), c["id"].clone(), b["id"].clone()]
         );
     }
-    // `updated_asc`: B, C, A.
+    // `updated_at_asc`: B, C, A.
     let found = ok(
         &client,
         "search_items",
-        json!({ "shelf_id": shelf_id, "sort": "updated_asc" }),
+        json!({ "shelf_id": shelf_id, "sort": "updated_at_asc" }),
     )
     .await;
     assert_eq!(
         item_ids(&found),
         vec![b["id"].clone(), c["id"].clone(), a["id"].clone()]
     );
-    // `created_asc`: A, B, C; `created_desc`: C, B, A.
+    // `created_at_asc`: A, B, C; `created_at_desc`: C, B, A.
     let found = ok(
         &client,
         "search_items",
-        json!({ "shelf_id": shelf_id, "sort": "created_asc" }),
+        json!({ "shelf_id": shelf_id, "sort": "created_at_asc" }),
     )
     .await;
     assert_eq!(
@@ -413,7 +414,7 @@ async fn search_sorts_by_creation_or_update_date(db: PgPool) {
     let found = ok(
         &client,
         "search_items",
-        json!({ "shelf_id": shelf_id, "sort": "created_desc" }),
+        json!({ "shelf_id": shelf_id, "sort": "created_at_desc" }),
     )
     .await;
     assert_eq!(
@@ -425,14 +426,14 @@ async fn search_sorts_by_creation_or_update_date(db: PgPool) {
     let page1 = ok(
         &client,
         "search_items",
-        json!({ "shelf_id": shelf_id, "limit": 1, "sort": "created_asc" }),
+        json!({ "shelf_id": shelf_id, "limit": 1, "sort": "created_at_asc" }),
     )
     .await;
     assert_eq!(item_ids(&page1), vec![a["id"].clone()]);
     let page2 = ok(
         &client,
         "search_items",
-        json!({ "shelf_id": shelf_id, "limit": 1, "sort": "created_asc", "cursor": page1["next_cursor"] }),
+        json!({ "shelf_id": shelf_id, "limit": 1, "sort": "created_at_asc", "cursor": page1["next_cursor"] }),
     )
     .await;
     assert_eq!(item_ids(&page2), vec![b["id"].clone()]);
@@ -440,7 +441,7 @@ async fn search_sorts_by_creation_or_update_date(db: PgPool) {
     let message = refused(
         &client,
         "search_items",
-        json!({ "shelf_id": shelf_id, "limit": 1, "sort": "updated_desc", "cursor": page1["next_cursor"] }),
+        json!({ "shelf_id": shelf_id, "limit": 1, "sort": "updated_at_desc", "cursor": page1["next_cursor"] }),
     )
     .await;
     assert_eq!(

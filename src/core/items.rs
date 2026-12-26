@@ -129,6 +129,26 @@ fn decode_cursor(text: &str) -> Result<SearchCursor, Error> {
     serde_json::from_slice(&json).map_err(|_| invalid())
 }
 
+/// The checked start of a search, shared by `search_items` and
+/// `search_item_summaries`: the limit, the sort, the position to start from,
+/// and the user's id once the shelf is known to be theirs and active.
+struct SearchStart {
+    user_id: Uuid,
+    limit: u32,
+    sort: ItemSort,
+    /// The sort key and id of the previous page's last item, to start after.
+    position: Option<(OffsetDateTime, Uuid)>,
+}
+
+/// The opaque `next_cursor` of a search page, computed from its last item.
+fn search_cursor(sort: ItemSort, metadata: &Metadata, id: Uuid) -> String {
+    encode_cursor(&SearchCursor {
+        sort,
+        key: sort.key_of(metadata),
+        id,
+    })
+}
+
 /// How to search items of a shelf.
 pub struct ItemSearch {
     pub shelf_id: Uuid,
@@ -142,7 +162,6 @@ pub struct ItemSearch {
     /// The `next_cursor` of a previous call, as the opaque string it gave.
     /// `None` to start at the beginning of the results.
     pub cursor: Option<String>,
-    pub with_content: bool,
 }
 
 impl Core {
@@ -278,10 +297,9 @@ impl Core {
 
     /// Searches the active items of one of the user's active shelves, ordered
     /// by `sort`: by name (case-insensitive substring) when `search_query` is
-    /// given, every active item when it is `None`. Returns one page;
-    /// `next_cursor` gives the following one. Without `with_content`, the
-    /// content is not read from the database and each result's
-    /// `json_content` is empty.
+    /// given, every active item when it is `None`. Returns one page, with each
+    /// item's content; `next_cursor` gives the following one. To read the
+    /// names only, use `search_item_summaries`.
     ///
     /// The cursor is opaque: it encodes the order and the position of the
     /// previous page's last item, and only works with the same `sort`. Pages
@@ -299,6 +317,64 @@ impl Core {
         user: &AuthUser,
         search: ItemSearch,
     ) -> Result<Page<Item, String>, Error> {
+        let start = self.search_start(user, &search).await?;
+        // One extra row is read, to know whether a next page exists.
+        let rows = self
+            .db
+            .search_items(
+                start.user_id,
+                search.shelf_id,
+                search.search_query.as_deref(),
+                start.sort,
+                start.position,
+                i64::from(start.limit) + 1,
+            )
+            .await?
+            .into_iter()
+            .map(item)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(page_of(rows, start.limit, |item: &Item| {
+            search_cursor(start.sort, &item.metadata, item.id)
+        }))
+    }
+
+    /// The same search as `search_items`, without reading the items' content:
+    /// each result is a summary. The cursor rules are the same.
+    ///
+    /// # Errors
+    /// Same as `search_items`.
+    pub async fn search_item_summaries(
+        &self,
+        user: &AuthUser,
+        search: ItemSearch,
+    ) -> Result<Page<ItemSummary, String>, Error> {
+        let start = self.search_start(user, &search).await?;
+        // One extra row is read, to know whether a next page exists.
+        let rows = self
+            .db
+            .search_item_summaries(
+                start.user_id,
+                search.shelf_id,
+                search.search_query.as_deref(),
+                start.sort,
+                start.position,
+                i64::from(start.limit) + 1,
+            )
+            .await?
+            .into_iter()
+            .map(summary)
+            .collect();
+        Ok(page_of(rows, start.limit, |item: &ItemSummary| {
+            search_cursor(start.sort, &item.metadata, item.id)
+        }))
+    }
+
+    /// What both searches check and compute before reading any row.
+    async fn search_start(
+        &self,
+        user: &AuthUser,
+        search: &ItemSearch,
+    ) -> Result<SearchStart, Error> {
         let limit = check_page_limit(search.limit)?;
         let sort = search.sort;
         let cursor = search.cursor.as_deref().map(decode_cursor).transpose()?;
@@ -322,45 +398,12 @@ impl Core {
         if shelf_row.archived_at.is_some() {
             return Err(Error::ShelfArchived(search.shelf_id));
         }
-
-        // One extra row is read, to know whether a next page exists.
-        let position = cursor.map(|cursor| (cursor.key, cursor.id));
-        let rows = if search.with_content {
-            self.db
-                .search_items(
-                    user_id,
-                    search.shelf_id,
-                    search.search_query.as_deref(),
-                    sort,
-                    position,
-                    i64::from(limit) + 1,
-                )
-                .await?
-                .into_iter()
-                .map(item)
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            self.db
-                .search_item_summaries(
-                    user_id,
-                    search.shelf_id,
-                    search.search_query.as_deref(),
-                    sort,
-                    position,
-                    i64::from(limit) + 1,
-                )
-                .await?
-                .into_iter()
-                .map(item_without_content)
-                .collect()
-        };
-        Ok(page_of(rows, limit, |item: &Item| {
-            encode_cursor(&SearchCursor {
-                sort,
-                key: sort.key_of(&item.metadata),
-                id: item.id,
-            })
-        }))
+        Ok(SearchStart {
+            user_id,
+            limit,
+            sort,
+            position: cursor.map(|cursor| (cursor.key, cursor.id)),
+        })
     }
 
     /// The user's archived items in one of their shelves, oldest first,
@@ -456,22 +499,5 @@ fn summary(row: ItemSummaryRow) -> ItemSummary {
             updated_at: row.updated_at,
             archived_at: row.archived_at,
         },
-    }
-}
-
-/// An item read without its content: `json_content` is empty.
-fn item_without_content(row: ItemSummaryRow) -> Item {
-    let ItemSummary {
-        id,
-        shelf_id,
-        name,
-        metadata,
-    } = summary(row);
-    Item {
-        id,
-        shelf_id,
-        name,
-        json_content: Map::new(),
-        metadata,
     }
 }

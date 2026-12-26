@@ -114,7 +114,8 @@ struct ListArchivedItems {
     cursor: Option<Uuid>,
 }
 
-/// An item.
+/// An item with its content: what `create_item`, `update_item` and `get_item`
+/// return.
 #[derive(Serialize, JsonSchema)]
 struct Item {
     /// The item's id, which the other item tools take.
@@ -127,15 +128,21 @@ struct Item {
     metadata: Metadata,
 }
 
-/// An item without its content (see `search_items` with `with_content` false,
-/// and `list_archived_items`).
+/// An item whose content is present only when the tool read it: what
+/// `search_items`, `archive_item`, `unarchive_item` and `list_archived_items`
+/// return.
 #[derive(Serialize, JsonSchema)]
-struct ItemSummary {
+struct ItemResult {
     /// The item's id, which the other item tools take.
     id: Uuid,
     /// The id of the shelf the item belongs to.
     shelf_id: Uuid,
     name: String,
+    /// The item's data, following the shelf's `json_schema`. Omitted when the
+    /// tool did not read it: `search_items` without `with_content`, and the
+    /// archive and archived-list tools.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    json_content: Option<Map<String, Value>>,
     metadata: Metadata,
 }
 
@@ -143,16 +150,17 @@ struct ItemSummary {
 /// accept objects as structured results.)
 #[derive(Serialize, JsonSchema)]
 struct ItemList {
-    items: Vec<ItemSummary>,
+    items: Vec<ItemResult>,
     /// Pass as `cursor` to get the next page. `null` when this is the last
     /// page.
     next_cursor: Option<Uuid>,
 }
 
-/// A page of search results: full items, content included or not.
+/// A page of search results: each item with its content when `with_content`
+/// was set, without it otherwise.
 #[derive(Serialize, JsonSchema)]
 struct ItemSearchList {
-    items: Vec<Item>,
+    items: Vec<ItemResult>,
     /// Pass as `cursor` to get the next page, with the same `sort`. `null`
     /// when this is the last page.
     next_cursor: Option<String>,
@@ -220,7 +228,7 @@ impl MyShelf {
         &self,
         user: AuthUser,
         Parameters(params): Parameters<ItemId>,
-    ) -> Result<Json<ItemSummary>, String> {
+    ) -> Result<Json<ItemResult>, String> {
         let item = self
             .core
             .archive_item(&user, params.id)
@@ -236,7 +244,7 @@ impl MyShelf {
         &self,
         user: AuthUser,
         Parameters(params): Parameters<ItemId>,
-    ) -> Result<Json<ItemSummary>, String> {
+    ) -> Result<Json<ItemResult>, String> {
         let item = self
             .core
             .unarchive_item(&user, params.id)
@@ -253,13 +261,14 @@ impl MyShelf {
     /// result. With an update-based `sort`, an item changed between two calls
     /// moves to its new position, so a page boundary can repeat or skip it.
     /// Set `with_content` to include each item's `json_content`; leave it out
-    /// for names only.
+    /// for names only, each result's `json_content` being then omitted.
     #[tool]
     async fn search_items(
         &self,
         user: AuthUser,
         Parameters(params): Parameters<SearchItems>,
     ) -> Result<Json<ItemSearchList>, String> {
+        let with_content = params.with_content.unwrap_or(false);
         let search = items::ItemSearch {
             shelf_id: params.shelf_id,
             search_query: params.search_query,
@@ -268,17 +277,29 @@ impl MyShelf {
                 .map_or_else(items::ItemSort::default, items::ItemSort::from),
             limit: params.limit,
             cursor: params.cursor,
-            with_content: params.with_content.unwrap_or(false),
         };
-        let results = self
-            .core
-            .search_items(&user, search)
-            .await
-            .map_err(tool_error)?;
-        Ok(Json(ItemSearchList {
-            items: results.items.into_iter().map(Item::from).collect(),
-            next_cursor: results.next_cursor,
-        }))
+        let page = if with_content {
+            let results = self
+                .core
+                .search_items(&user, search)
+                .await
+                .map_err(tool_error)?;
+            ItemSearchList {
+                items: results.items.into_iter().map(ItemResult::from).collect(),
+                next_cursor: results.next_cursor,
+            }
+        } else {
+            let results = self
+                .core
+                .search_item_summaries(&user, search)
+                .await
+                .map_err(tool_error)?;
+            ItemSearchList {
+                items: results.items.into_iter().map(ItemResult::from).collect(),
+                next_cursor: results.next_cursor,
+            }
+        };
+        Ok(Json(page))
     }
 
     /// List the archived items of a shelf, oldest first, without their
@@ -303,7 +324,7 @@ impl MyShelf {
             .await
             .map_err(tool_error)?;
         Ok(Json(ItemList {
-            items: list.items.into_iter().map(ItemSummary::from).collect(),
+            items: list.items.into_iter().map(ItemResult::from).collect(),
             next_cursor: list.next_cursor,
         }))
     }
@@ -337,12 +358,25 @@ impl From<items::Item> for Item {
     }
 }
 
-impl From<items::ItemSummary> for ItemSummary {
+impl From<items::Item> for ItemResult {
+    fn from(item: items::Item) -> Self {
+        Self {
+            id: item.id,
+            shelf_id: item.shelf_id,
+            name: item.name,
+            json_content: Some(item.json_content),
+            metadata: item.metadata.into(),
+        }
+    }
+}
+
+impl From<items::ItemSummary> for ItemResult {
     fn from(item: items::ItemSummary) -> Self {
         Self {
             id: item.id,
             shelf_id: item.shelf_id,
             name: item.name,
+            json_content: None,
             metadata: item.metadata.into(),
         }
     }
