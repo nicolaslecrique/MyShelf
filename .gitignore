@@ -38,3 +38,6 @@ rustc-ice-*.txt
 
 # Local config overrides (see myshelf.example.toml).
 /myshelf.toml
+
+# Local notes, not part of the project.
+/braindump.md
