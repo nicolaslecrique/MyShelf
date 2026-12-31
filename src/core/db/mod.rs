@@ -19,9 +19,11 @@ use sqlx::postgres::{PgPool, PgPoolOptions};
 
 use crate::config::DatabaseConfig;
 
+mod items;
 mod shelves;
 mod users;
 
+pub use items::{ItemFieldChanges, ItemFields, ItemRow, ItemSummaryRow};
 pub use shelves::{ShelfFieldChanges, ShelfFields, ShelfRow, ShelfSummaryRow};
 
 /// A failed database call. The core only reports it as a storage failure,

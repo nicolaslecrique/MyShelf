@@ -41,6 +41,32 @@ impl Schema {
         })
     }
 
+    /// Checks that an item's content follows this schema.
+    ///
+    /// # Errors
+    /// `Invalid` if the content doesn't follow the schema, `Storage` if the
+    /// validator can't be built (this schema passed `Schema::validate`, so
+    /// that would mean the database returns something else than what was
+    /// written).
+    pub(crate) fn check_content(&self, instance: &Value) -> Result<(), Error> {
+        // The same options as `validate`: no network access, linear-time
+        // patterns.
+        let validator = jsonschema::options()
+            .offline()
+            .with_pattern_options(PatternOptions::regex())
+            .build(&Value::Object(self.value.clone()))
+            .map_err(|error| {
+                Error::Storage(
+                    anyhow::Error::new(error).context("building a validator from a stored schema"),
+                )
+            })?;
+        validator.validate(instance).map_err(|error| {
+            Error::Invalid(format!(
+                "The json_content doesn't follow the shelf's json_schema: {error}."
+            ))
+        })
+    }
+
     /// The schema, if it is a valid JSON Schema describing an object (items
     /// are records), small enough and self-contained. This is the only way to
     /// build a `Schema` from untrusted input.

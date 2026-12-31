@@ -24,5 +24,6 @@ mod support;
 
 mod auth;
 mod binary;
+mod items;
 mod mcp;
 mod shelves;

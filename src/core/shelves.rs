@@ -15,13 +15,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::db::{ShelfFieldChanges, ShelfFields, ShelfRow, ShelfSummaryRow};
-use super::{Core, Error};
+use super::{Core, Error, Page, PageRequest, check_length, check_name, check_page_limit, page_of};
 use crate::auth::AuthUser;
 
 pub use super::schema::Schema;
 
-/// Longest name, in characters.
-const MAX_NAME_CHARS: usize = 200;
 /// Longest description, in characters.
 const MAX_DESCRIPTION_CHARS: usize = 2000;
 
@@ -186,29 +184,30 @@ impl Core {
         shelf(row)
     }
 
-    /// The user's archived shelves, or their active ones, oldest first.
+    /// The user's archived shelves, or their active ones, oldest first, one
+    /// page at a time.
     ///
     /// # Errors
-    /// `Storage` if the database fails.
+    /// `Invalid` (a `limit` out of range) or `Storage` if the database fails.
     pub async fn list_shelves(
         &self,
         user: &AuthUser,
         archived: bool,
-    ) -> Result<Vec<ShelfSummary>, Error> {
+        page: PageRequest,
+    ) -> Result<Page<ShelfSummary>, Error> {
+        let limit = check_page_limit(page.limit)?;
         let user_id = self.get_or_create_user(user).await?;
-        let rows = self.db.list_shelves(user_id, archived).await?;
-        Ok(rows.into_iter().map(summary).collect())
+        // One extra row is read, to know whether a next page exists.
+        let rows = self
+            .db
+            .list_shelves(user_id, archived, page.cursor, i64::from(limit) + 1)
+            .await?;
+        Ok(page_of(
+            rows.into_iter().map(summary).collect(),
+            limit,
+            |shelf: &ShelfSummary| shelf.id,
+        ))
     }
-}
-
-/// The name, without the spaces around it.
-fn check_name(name: &str) -> Result<&str, Error> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(Error::Invalid("The name can't be empty.".to_string()));
-    }
-    check_length("name", name, MAX_NAME_CHARS)?;
-    Ok(name)
 }
 
 /// The description, without the spaces around it. It may be empty.
@@ -216,16 +215,6 @@ fn check_description(description: &str) -> Result<&str, Error> {
     let description = description.trim();
     check_length("description", description, MAX_DESCRIPTION_CHARS)?;
     Ok(description)
-}
-
-fn check_length(field: &str, value: &str, max_chars: usize) -> Result<(), Error> {
-    let chars = value.chars().count();
-    if chars > max_chars {
-        return Err(Error::Invalid(format!(
-            "The {field} is too long: {chars} characters, the maximum is {max_chars}."
-        )));
-    }
-    Ok(())
 }
 
 fn shelf(row: ShelfRow) -> Result<Shelf, Error> {
