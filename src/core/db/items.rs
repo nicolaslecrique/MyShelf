@@ -66,6 +66,31 @@ impl Db {
         .map_err(Error::from)
     }
 
+    /// The JSON Schema of the shelf of the user's item with this id, if they
+    /// have one: what checking a new content needs, read in one query with the
+    /// item itself (an item's shelf always exists: `items.shelf_id` references
+    /// `shelves`).
+    ///
+    /// # Errors
+    /// Returns an error if the database can't be reached.
+    pub async fn find_item_schema(
+        &self,
+        user_id: Uuid,
+        item_id: Uuid,
+    ) -> Result<Option<String>, Error> {
+        sqlx::query_scalar!(
+            "SELECT s.json_schema
+             FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+             JOIN shelves s ON s.id = i.shelf_id
+             WHERE us.user_id = $1 AND i.id = $2",
+            user_id,
+            item_id,
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(Error::from)
+    }
+
     /// Creates an item in one of the user's shelves, if the shelf is active,
     /// and returns it, or `None` if they have no such active shelf.
     ///
@@ -165,10 +190,12 @@ impl Db {
         .map_err(Error::from)
     }
 
-    /// The active items of one of the user's shelves whose name contains
-    /// `search_query` (case-insensitive substring), ordered by `sort`,
-    /// starting after `cursor`, at most `limit`. A `None` query matches every
-    /// active item.
+    /// The active items of one of the user's active shelves whose name
+    /// contains `search_query` (case-insensitive substring), ordered by
+    /// `sort`, starting after `cursor`, at most `limit`. A `None` query
+    /// matches every active item. The shelf is checked in the query itself:
+    /// only the user's active shelves are read, so a search on an archived or
+    /// foreign shelf returns no row, and the core tells then why.
     ///
     /// `cursor` is the sort key (`created_at` or `updated_at`, per `sort`)
     /// and id of the previous page's last item: the keyset condition
@@ -202,6 +229,7 @@ impl Db {
                     "SELECT i.id, i.shelf_id, i.name, i.json_content,
                             i.created_at, i.updated_at, i.archived_at
                      FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     JOIN shelves s ON s.id = i.shelf_id AND s.archived_at IS NULL
                      WHERE us.user_id = $1 AND i.shelf_id = $2
                        AND i.archived_at IS NULL
                        AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
@@ -224,6 +252,7 @@ impl Db {
                     "SELECT i.id, i.shelf_id, i.name, i.json_content,
                             i.created_at, i.updated_at, i.archived_at
                      FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     JOIN shelves s ON s.id = i.shelf_id AND s.archived_at IS NULL
                      WHERE us.user_id = $1 AND i.shelf_id = $2
                        AND i.archived_at IS NULL
                        AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
@@ -246,6 +275,7 @@ impl Db {
                     "SELECT i.id, i.shelf_id, i.name, i.json_content,
                             i.created_at, i.updated_at, i.archived_at
                      FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     JOIN shelves s ON s.id = i.shelf_id AND s.archived_at IS NULL
                      WHERE us.user_id = $1 AND i.shelf_id = $2
                        AND i.archived_at IS NULL
                        AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
@@ -268,6 +298,7 @@ impl Db {
                     "SELECT i.id, i.shelf_id, i.name, i.json_content,
                             i.created_at, i.updated_at, i.archived_at
                      FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     JOIN shelves s ON s.id = i.shelf_id AND s.archived_at IS NULL
                      WHERE us.user_id = $1 AND i.shelf_id = $2
                        AND i.archived_at IS NULL
                        AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
@@ -310,6 +341,7 @@ impl Db {
                     "SELECT i.id, i.shelf_id, i.name,
                             i.created_at, i.updated_at, i.archived_at
                      FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     JOIN shelves s ON s.id = i.shelf_id AND s.archived_at IS NULL
                      WHERE us.user_id = $1 AND i.shelf_id = $2
                        AND i.archived_at IS NULL
                        AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
@@ -332,6 +364,7 @@ impl Db {
                     "SELECT i.id, i.shelf_id, i.name,
                             i.created_at, i.updated_at, i.archived_at
                      FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     JOIN shelves s ON s.id = i.shelf_id AND s.archived_at IS NULL
                      WHERE us.user_id = $1 AND i.shelf_id = $2
                        AND i.archived_at IS NULL
                        AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
@@ -354,6 +387,7 @@ impl Db {
                     "SELECT i.id, i.shelf_id, i.name,
                             i.created_at, i.updated_at, i.archived_at
                      FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     JOIN shelves s ON s.id = i.shelf_id AND s.archived_at IS NULL
                      WHERE us.user_id = $1 AND i.shelf_id = $2
                        AND i.archived_at IS NULL
                        AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)
@@ -376,6 +410,7 @@ impl Db {
                     "SELECT i.id, i.shelf_id, i.name,
                             i.created_at, i.updated_at, i.archived_at
                      FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id
+                     JOIN shelves s ON s.id = i.shelf_id AND s.archived_at IS NULL
                      WHERE us.user_id = $1 AND i.shelf_id = $2
                        AND i.archived_at IS NULL
                        AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)

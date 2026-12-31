@@ -221,22 +221,18 @@ impl Core {
         }
         let name = name.as_deref().map(check_name).transpose()?;
         let user_id = self.get_or_create_user(user).await?;
-        // A new content is checked against the schema of the item's shelf, so
-        // the item is read first (which also proves it is the user's); the
-        // update below re-checks that the item and its shelf are active.
-        let found = self
-            .db
-            .find_item(user_id, id)
-            .await?
-            .ok_or(Error::ItemNotFound(id))?;
+        // A new content is checked against the schema of the item's shelf,
+        // read in one query with the item (which proves it is the user's). A
+        // new name needs no read: the update below re-checks that the item and
+        // its shelf are active, and the error path below says why not.
         let json_content = match json_content {
             Some(content) => {
-                let shelf_row = self
+                let stored = self
                     .db
-                    .find_shelf(user_id, found.shelf_id)
+                    .find_item_schema(user_id, id)
                     .await?
-                    .ok_or(Error::ShelfNotFound(found.shelf_id))?;
-                let schema = Schema::from_stored(shelf_row.json_schema)?;
+                    .ok_or(Error::ItemNotFound(id))?;
+                let schema = Schema::from_stored(stored)?;
                 Some(check_content(&schema, content)?)
             }
             None => None,
@@ -329,10 +325,14 @@ impl Core {
                 start.position,
                 i64::from(start.limit) + 1,
             )
-            .await?
-            .into_iter()
-            .map(item)
-            .collect::<Result<Vec<_>, _>>()?;
+            .await?;
+        // No row: the shelf may simply have no matching active item, or not be
+        // one of the user's active shelves (the query reads only those).
+        if rows.is_empty() {
+            self.search_shelf_error(start.user_id, search.shelf_id)
+                .await?;
+        }
+        let rows = rows.into_iter().map(item).collect::<Result<Vec<_>, _>>()?;
         Ok(page_of(rows, start.limit, |item: &Item| {
             search_cursor(start.sort, &item.metadata, item.id)
         }))
@@ -360,16 +360,23 @@ impl Core {
                 start.position,
                 i64::from(start.limit) + 1,
             )
-            .await?
-            .into_iter()
-            .map(summary)
-            .collect();
+            .await?;
+        // No row: the shelf may simply have no matching active item, or not be
+        // one of the user's active shelves (the query reads only those).
+        if rows.is_empty() {
+            self.search_shelf_error(start.user_id, search.shelf_id)
+                .await?;
+        }
+        let rows = rows.into_iter().map(summary).collect();
         Ok(page_of(rows, start.limit, |item: &ItemSummary| {
             search_cursor(start.sort, &item.metadata, item.id)
         }))
     }
 
-    /// What both searches check and compute before reading any row.
+    /// What both searches check and compute before reading any row. The shelf
+    /// itself is checked by the search query, which reads only the user's
+    /// active shelves; a search that returns no row says why, in
+    /// `search_shelf_error`.
     async fn search_start(
         &self,
         user: &AuthUser,
@@ -387,23 +394,24 @@ impl Core {
             ));
         }
         let user_id = self.get_or_create_user(user).await?;
-        // The shelf must be the user's and active. This is a read: if the
-        // shelf is archived right after this check, the search still runs on
-        // it once, and its items stay readable through `get_item` anyway.
-        let shelf_row = self
-            .db
-            .find_shelf(user_id, search.shelf_id)
-            .await?
-            .ok_or(Error::ShelfNotFound(search.shelf_id))?;
-        if shelf_row.archived_at.is_some() {
-            return Err(Error::ShelfArchived(search.shelf_id));
-        }
         Ok(SearchStart {
             user_id,
             limit,
             sort,
             position: cursor.map(|cursor| (cursor.key, cursor.id)),
         })
+    }
+
+    /// What a search that returned no row knows about the shelf: either it has
+    /// no matching active item (the empty page stands), or it is not one of
+    /// the user's active shelves, which the search query filtered out. Reads
+    /// the shelf to tell which, for the error.
+    async fn search_shelf_error(&self, user_id: Uuid, shelf_id: Uuid) -> Result<(), Error> {
+        match self.db.find_shelf(user_id, shelf_id).await? {
+            None => Err(Error::ShelfNotFound(shelf_id)),
+            Some(row) if row.archived_at.is_some() => Err(Error::ShelfArchived(shelf_id)),
+            Some(_) => Ok(()),
+        }
     }
 
     /// The user's archived items in one of their shelves, oldest first,

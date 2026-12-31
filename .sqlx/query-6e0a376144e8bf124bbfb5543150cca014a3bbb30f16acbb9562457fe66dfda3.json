@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.id, i.shelf_id, i.name, i.json_content,\n                            i.created_at, i.updated_at, i.archived_at\n                     FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id\n                     WHERE us.user_id = $1 AND i.shelf_id = $2\n                       AND i.archived_at IS NULL\n                       AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)\n                       AND ($4::timestamptz IS NULL OR (i.updated_at, i.id) > ($4, $5))\n                     ORDER BY i.updated_at, i.id\n                     LIMIT $6",
+  "query": "SELECT i.id, i.shelf_id, i.name, i.json_content,\n                            i.created_at, i.updated_at, i.archived_at\n                     FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id\n                     JOIN shelves s ON s.id = i.shelf_id AND s.archived_at IS NULL\n                     WHERE us.user_id = $1 AND i.shelf_id = $2\n                       AND i.archived_at IS NULL\n                       AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)\n                       AND ($4::timestamptz IS NULL OR (i.updated_at, i.id) > ($4, $5))\n                     ORDER BY i.updated_at, i.id\n                     LIMIT $6",
   "describe": {
     "columns": [
       {
@@ -101,5 +101,5 @@
       true
     ]
   },
-  "hash": "f75b466be1491ee941e128c46643602e7fbfd0fb1e417e2b11f530c5b75e4719"
+  "hash": "6e0a376144e8bf124bbfb5543150cca014a3bbb30f16acbb9562457fe66dfda3"
 }

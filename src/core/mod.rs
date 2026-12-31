@@ -6,7 +6,9 @@
 // Its API is the methods of `Core`. They take the logged-in user (`AuthUser`)
 // and only ever act on that user's data.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::sync::{Arc, Mutex};
 
 use uuid::Uuid;
 
@@ -25,6 +27,11 @@ pub mod shelves;
 #[derive(Clone)]
 pub struct Core {
     db: db::Db,
+    /// The id of each user seen since startup, by identity provider account
+    /// (`issuer`, `subject`): resolving it would otherwise be a read on every
+    /// request. Users are never deleted, so an entry stays valid; deleting an
+    /// account, when that exists, must clear its entry.
+    user_ids: Arc<Mutex<HashMap<(String, String), Uuid>>>,
 }
 
 /// Why the core refused or failed a request. Except for `Storage`, the
@@ -103,19 +110,41 @@ impl Core {
     pub async fn connect(config: &DatabaseConfig) -> anyhow::Result<Self> {
         let db = db::Db::connect(config).await?;
         db.migrate().await?;
-        Ok(Self { db })
+        Ok(Self {
+            db,
+            user_ids: Arc::new(Mutex::new(HashMap::new())),
+        })
     }
 
     /// The id of the logged-in user, creating their `MyShelf` account on their
-    /// first request.
+    /// first request. Remembered once resolved: the login has already verified
+    /// the account, and users are never deleted.
     ///
     /// # Errors
     /// `Storage` if the database fails.
     pub async fn get_or_create_user(&self, user: &AuthUser) -> Result<Uuid, Error> {
-        Ok(self
+        let account = (user.issuer.clone(), user.subject.clone());
+        let cached = {
+            self.user_ids
+                .lock()
+                .expect("user ids lock")
+                .get(&account)
+                .copied()
+        };
+        if let Some(user_id) = cached {
+            return Ok(user_id);
+        }
+        // Two requests of a new user can resolve it at once: the database
+        // links one account to one user only, and both get its id.
+        let user_id = self
             .db
             .get_or_create_user(&user.issuer, &user.subject)
-            .await?)
+            .await?;
+        self.user_ids
+            .lock()
+            .expect("user ids lock")
+            .insert(account, user_id);
+        Ok(user_id)
     }
 }
 

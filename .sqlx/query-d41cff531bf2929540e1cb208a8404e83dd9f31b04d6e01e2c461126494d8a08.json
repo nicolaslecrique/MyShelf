@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.json_schema\n             FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id\n             JOIN shelves s ON s.id = i.shelf_id\n             WHERE us.user_id = $1 AND i.id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "json_schema",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "shelves",
+            "name": "json_schema"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d41cff531bf2929540e1cb208a8404e83dd9f31b04d6e01e2c461126494d8a08"
+}

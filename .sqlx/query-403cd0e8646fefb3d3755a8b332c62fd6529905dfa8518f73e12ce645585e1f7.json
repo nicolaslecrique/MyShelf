@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.id, i.shelf_id, i.name,\n                            i.created_at, i.updated_at, i.archived_at\n                     FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id\n                     WHERE us.user_id = $1 AND i.shelf_id = $2\n                       AND i.archived_at IS NULL\n                       AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)\n                       AND ($4::timestamptz IS NULL OR (i.created_at, i.id) < ($4, $5))\n                     ORDER BY i.created_at DESC, i.id DESC\n                     LIMIT $6",
+  "query": "SELECT i.id, i.shelf_id, i.name, i.json_content,\n                            i.created_at, i.updated_at, i.archived_at\n                     FROM items i JOIN user_shelves us ON us.shelf_id = i.shelf_id\n                     JOIN shelves s ON s.id = i.shelf_id AND s.archived_at IS NULL\n                     WHERE us.user_id = $1 AND i.shelf_id = $2\n                       AND i.archived_at IS NULL\n                       AND ($3::text IS NULL OR strpos(lower(i.name), lower($3)) > 0)\n                       AND ($4::timestamptz IS NULL OR (i.updated_at, i.id) < ($4, $5))\n                     ORDER BY i.updated_at DESC, i.id DESC\n                     LIMIT $6",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "json_content",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "json_content"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "archived_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -86,8 +97,9 @@
       false,
       false,
       false,
+      false,
       true
     ]
   },
-  "hash": "8b8f66c76a184028d99ecc1268c351c185a78a4b2409576ca1d6f3e684f82126"
+  "hash": "403cd0e8646fefb3d3755a8b332c62fd6529905dfa8518f73e12ce645585e1f7"
 }

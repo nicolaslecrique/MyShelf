@@ -634,6 +634,16 @@ async fn archived_shelves_freeze_their_items(db: PgPool) {
         .await,
         shelf_archived
     );
+    // The same with the content read, which searches by another query.
+    assert_eq!(
+        refused(
+            &client,
+            "search_items",
+            json!({ "shelf_id": shelf_id, "search_query": "", "with_content": true }),
+        )
+        .await,
+        shelf_archived
+    );
     // Reading still works, archived items stay listed.
     assert_eq!(ok(&client, "get_item", json!({ "id": id })).await, item);
     assert_eq!(
